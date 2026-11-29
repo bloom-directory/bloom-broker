@@ -496,27 +496,16 @@ async fn run_with_paths(
     );
     let startup_status_path = std::env::var_os("BLOOM_BROKER_STARTUP_STATUS").map(PathBuf::from);
     let mut config = load_config(&config_path)?;
-    match (
-        std::env::var_os("BLOOM_CHECKOUT_INTAKE_SOCKET"),
-        std::env::var_os("BLOOM_CHECKOUT_UID"),
-    ) {
-        (None, None) => {}
-        (Some(path), Some(uid)) => {
-            let uid = uid
-                .to_str()
-                .and_then(|v| v.parse::<u32>().ok())
-                .filter(|v| *v != 0)
-                .ok_or("invalid checkout service UID")?;
-            let path = PathBuf::from(path);
-            if !path.is_absolute() {
-                return Err("checkout intake path must be absolute".into());
-            }
-            config.checkout_uid = Some(uid);
-            config.checkout_socket_path = Some(path);
-        }
-        _ => return Err("checkout intake and UID must be configured together".into()),
-    }
-    validate_checkout_uid(config.checkout_uid, broker_effective_uid)?;
+    (config.checkout_socket_path, config.checkout_uid) = checkout_intake(
+        (config.checkout_socket_path.take(), config.checkout_uid),
+        (
+            std::env::var_os("BLOOM_CHECKOUT_INTAKE_SOCKET"),
+            std::env::var_os("BLOOM_CHECKOUT_UID"),
+        ),
+        broker_effective_uid,
+        cfg!(feature = "triad-dev-harness")
+            && std::env::var_os("BLOOM_TRIAD_DEVELOPER_ROOT").is_some(),
+    )?;
     // Merge and validate admission limits before any durable state is opened,
     // so a mistyped quota fails startup instead of silently widening
     // admission. The four values are non-secret, so the effective policy is
@@ -2238,15 +2227,38 @@ fn load_config(path: &Path) -> Result<BrokerConfig, ProtocolError> {
     decoded
 }
 
-/// The intake socket trusts every peer whose UID is `checkout_uid`. Root or
-/// Broker's own UID would let any process under that account act as Checkout.
-fn validate_checkout_uid(checkout_uid: Option<u32>, broker_uid: u32) -> Result<(), String> {
-    match checkout_uid {
+/// Checkout's intake socket and UID, from the environment when set, else from
+/// the config. The socket trusts every peer whose UID is `checkout_uid`. Root
+/// or Broker's own UID would let any process under that account act as
+/// Checkout. The developer Triad runs every service as one user, so there
+/// Checkout may share Broker's UID.
+fn checkout_intake(
+    configured: (Option<PathBuf>, Option<u32>),
+    env: (Option<std::ffi::OsString>, Option<std::ffi::OsString>),
+    broker_uid: u32,
+    developer: bool,
+) -> Result<(Option<PathBuf>, Option<u32>), String> {
+    let (path, uid) = match env {
+        (None, None) => configured,
+        (Some(path), Some(uid)) => {
+            let uid = uid
+                .to_str()
+                .and_then(|v| v.parse::<u32>().ok())
+                .ok_or("invalid checkout service UID")?;
+            let path = PathBuf::from(path);
+            if !path.is_absolute() {
+                return Err("checkout intake path must be absolute".into());
+            }
+            (Some(path), Some(uid))
+        }
+        _ => return Err("checkout intake and UID must be configured together".into()),
+    };
+    match uid {
         Some(0) => Err("checkout_uid must not be zero".into()),
-        Some(uid) if uid == broker_uid => Err(format!(
+        Some(uid) if uid == broker_uid && !developer => Err(format!(
             "checkout_uid must not equal Broker's effective UID ({uid}); run Checkout under its own account"
         )),
-        _ => Ok(()),
+        _ => Ok((path, uid)),
     }
 }
 
@@ -2424,11 +2436,32 @@ mod startup_failure_tests {
 
     #[test]
     fn checkout_uid_must_differ_from_root_and_broker() {
-        assert!(validate_checkout_uid(None, 1000).is_ok());
-        assert!(validate_checkout_uid(Some(1001), 1000).is_ok());
-        assert!(validate_checkout_uid(Some(0), 1000).is_err());
-        let error = validate_checkout_uid(Some(1000), 1000).unwrap_err();
-        assert!(error.contains("Broker's effective UID"), "{error}");
+        let socket = || Some(PathBuf::from("/run/intake.sock"));
+        let env = |uid: &str| (Some("/run/intake.sock".into()), Some(uid.into()));
+        assert_eq!(
+            checkout_intake((None, None), (None, None), 1000, false),
+            Ok((None, None))
+        );
+        assert_eq!(
+            checkout_intake((None, None), env("1001"), 1000, false),
+            Ok((socket(), Some(1001)))
+        );
+        for developer in [false, true] {
+            assert!(checkout_intake((socket(), Some(0)), (None, None), 1000, developer).is_err());
+            assert!(checkout_intake((None, None), env("0"), 1000, developer).is_err());
+        }
+        for (configured, env) in [
+            ((socket(), Some(1000)), (None, None)),
+            ((None, None), env("1000")),
+        ] {
+            let error = checkout_intake(configured, env, 1000, false).unwrap_err();
+            assert!(error.contains("Broker's effective UID"), "{error}");
+        }
+        // The single-user developer Triad runs Checkout as Broker's own user.
+        assert_eq!(
+            checkout_intake((None, None), env("1000"), 1000, true),
+            Ok((socket(), Some(1000)))
+        );
     }
 
     #[test]
