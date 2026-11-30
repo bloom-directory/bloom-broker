@@ -15,6 +15,10 @@ const exportFields = document.getElementById("export-fields");
 const importFields = document.getElementById("import-fields");
 const mnemonicInput = document.getElementById("mnemonic-input");
 const rawKeyInput = document.getElementById("raw-key-input");
+const cardFields = document.getElementById("card-fields");
+const travelerFields = document.getElementById("traveler-fields");
+const cardCvcFields = document.getElementById("card-cvc-fields");
+const formError = document.getElementById("form-error");
 const panelTitle = document.getElementById("panel-title");
 const panelKicker = document.getElementById("panel-kicker");
 
@@ -26,6 +30,9 @@ const MNEMONIC_WORD_COUNTS = [12, 15, 18, 21, 24];
 // is signed or bound; the exact signed material stays available under
 // "Signed details" and is what the passkey attests to.
 const KINDS = {
+  card_add: {title: "Save a card", summary: "Save this card encrypted in Signer. It replaces any saved card with the same ID. CVC is never saved.", button: "Save with passkey"},
+  card_delete: {title: "Delete a card", summary: "Remove the saved card. Your card container remains enrolled.", button: "Delete with passkey"},
+  card_checkout: {title: "Approve a purchase", summary: "Fill and submit this checkout once. Bloom cannot cap the merchant's actual charge.", button: "Approve purchase with passkey"},
   wallet_registration: {
     title: "Create a new wallet",
     summary: "A new wallet will be created on your Bloom host. You will set up a <strong>new passkey</strong> for it now — that passkey is what approves anything this wallet does.",
@@ -255,8 +262,18 @@ let expiryTimer = null;
 // Once this page observes a terminal outcome, late async failures cannot
 // reopen approval. The server remains authoritative for all mutations.
 let approvalTerminal = false;
+let orderPreviewUrl = null;
+function clearPrivateReview() {
+  if (orderPreviewUrl) URL.revokeObjectURL(orderPreviewUrl);
+  orderPreviewUrl = null;
+  for (const fields of [cardFields, travelerFields, cardCvcFields]) {
+    for (const input of fields.querySelectorAll?.("input, textarea, select") || []) input.value = "";
+  }
+  for (const node of reviewNode.querySelectorAll?.(".order-preview, .order-fields") || []) node.remove();
+}
 function startExpiry(session, node) {
   clearInterval(expiryTimer);
+  expiryTimer = null;
   const expiresAt = Number(session.expires_at_ms ||
     session.signer_contribution?.expires_at_ms ||
     session.review_manifest?.expires_at_ms);
@@ -286,9 +303,18 @@ function startExpiry(session, node) {
     countdown.className = `review-countdown ${left <= 0 ? "expired" : left < 60000 ? "expiry soon" : "expiry"}`;
     if (left <= 0) {
       approvalTerminal = true;
+      clearPrivateReview();
       approve.disabled = true;
       statusNode.textContent = session.is_preview ? "Preview only — nothing can be approved."
         : "This ceremony has expired. Nothing was changed.";
+      const page = document.getElementById("ceremony-page");
+      if (page?.classList?.contains("browser-handoff")) {
+        page.classList.add("request-expired");
+        panelTitle.textContent = "This request expired";
+        statusNode.textContent = "Nothing happened. Ask your agent for a fresh link.";
+        approve.textContent = "Request expired";
+        reviewNode.querySelector("details.agent-instructions")?.removeAttribute("open");
+      }
       clearInterval(expiryTimer);
     }
   };
@@ -1400,6 +1426,140 @@ function planDisclosures(manifest) {
   } catch (_) { return []; }
 }
 
+function renderCardReview(session) {
+  const meta = KINDS[session.ceremony_kind];
+  document.getElementById("page-title").textContent = meta.title;
+  document.getElementById("page-lede").textContent = meta.summary;
+  panelTitle.textContent = "Check this request";
+  approve.textContent = meta.button;
+  const manifest = session.review_manifest;
+  const effect = manifest.card_effect;
+  if (["save_traveler", "delete_traveler", "fill_traveler"].includes(effect.kind)) {
+    const saving = effect.kind === "save_traveler", filling = effect.kind === "fill_traveler";
+    document.getElementById("page-title").textContent = saving ? "Save a traveler" : filling ? "Autofill traveler details" : "Delete a traveler";
+    document.getElementById("page-lede").textContent = saving
+      ? "Enter details once, privately. Agents can see the label and which fields are saved, but not their values."
+      : filling ? "Share only these saved fields with this booking site. This does not authorize payment."
+      : "Remove this person's saved details from Bloom. Existing airline bookings are unaffected.";
+    approve.textContent = saving ? "Save with passkey" : filling ? "Autofill with passkey" : "Delete with passkey";
+    const facts = el("dl", {class:"facts"});
+    facts.append(el("dt",{},"Traveler"),el("dd",{},saving ? effect.label : (manifest.traveler?.label || effect.traveler_id)));
+    if (filling) {
+      facts.append(el("dt",{},"Website"),el("dd",{},effect.scope.origin),
+        el("dt",{},"Receiving frames"),el("dd",{},effect.scope.frame_origins.join(", ")),
+        el("dt",{},"Fields"),el("dd",{},effect.scope.fields.map(field=>field.replaceAll("_"," ")).join(", ")));
+    }
+    reviewNode.replaceChildren(facts);
+    const expiry=el("p",{class:"expiry"});reviewNode.append(expiry);startExpiry(session,expiry);
+    return;
+  }
+  const handoff = effect.kind === "manual_checkout" && !effect.card_id;
+  const page = document.getElementById("ceremony-page");
+  page?.classList?.toggle("browser-handoff", handoff);
+  page?.classList?.remove("request-expired");
+  panelKicker.textContent = "Step 1 of 2 · Check";
+  const facts = el("dl", {class: "facts"});
+  const fact = (name, value) => facts.append(el("dt", {}, name), el("dd", {}, value));
+  savedCardBrand = manifest.card?.brand;
+  if (manifest.card) fact("Card", `${manifest.card.brand} ending ${manifest.card.last4} (“${manifest.card.label}”)`);
+  if (effect.kind === "add") fact("Label", effect.label);
+  if (effect.kind === "checkout" || effect.kind === "site_checkout") {
+    const payment = effect.facts;
+    const website = el("span");
+    const domain = manifest.host;
+    const index = domain ? payment.origin.lastIndexOf(domain) : -1;
+    if (index >= 0) website.append(payment.origin.slice(0, index), el("strong", {}, domain), payment.origin.slice(index + domain.length));
+    else website.textContent = payment.origin;
+    fact("Website", website);
+    if (effect.kind === "site_checkout") {
+      document.getElementById("page-lede").textContent = "Bloom clicks this shop's pay button once. The shop charges the payment method saved in your account there; no Bloom card is used. Bloom cannot cap the shop's actual charge.";
+      fact("Payment", "Your saved payment method at this shop");
+    } else fact("Payment frames", payment.payment_frame_origins.join(", ") || "Main document");
+    if (payment.total_minor === 0 && payment.renewal_minor) {
+      document.getElementById("page-lede").textContent = "This charges nothing today. You are giving this merchant your card for the charges below; Bloom cannot cap what it takes later, and cancelling is done with the merchant.";
+    }
+    // ISO 4217 minor units (SIX list, 2026-09-17), not CLDR display digits.
+    const scale = ({
+      BIF:0,CLP:0,DJF:0,GNF:0,ISK:0,JPY:0,KMF:0,KRW:0,PYG:0,RWF:0,UGX:0,UYI:0,VND:0,VUV:0,XAF:0,XOF:0,XPF:0,
+      BHD:3,IQD:3,JOD:3,KWD:3,LYD:3,OMR:3,TND:3,
+      CLF:4,UYW:4,
+    })[payment.currency] ?? 2;
+    const money = minor => {
+      if (!Number.isSafeInteger(minor) || minor < 0) throw new Error("Invalid checkout amount");
+      const units = 10n ** BigInt(scale);
+      const exact = BigInt(minor);
+      return new Intl.NumberFormat("en", {style: "currency", currency: payment.currency, minimumFractionDigits: scale, maximumFractionDigits: scale})
+        .formatToParts(exact / units)
+        .map(part => part.type === "fraction" ? String(exact % units).padStart(scale, "0") : part.value).join("");
+    };
+    const amount = payment.total_minor;
+    // A trial charges nothing today, so the figure that matters is the one
+    // below it. Saying "$0.00" invites reading this as a free transaction
+    // rather than as putting a card on file.
+    const every = {day: "day", week: "week", month: "month", year: "year"}[payment.renewal_period];
+    fact("Total", payment.total_minor === 0 && payment.renewal_minor && every
+      ? `Nothing today (${payment.currency})`
+      : `${money(amount)} (${payment.currency})`);
+    fact("Installments", payment.total_minor % payment.installments === 0
+      ? `${payment.installments} × ${money(amount / payment.installments)} = ${money(amount)}`
+      : `${payment.installments} payments totaling ${money(amount)}; individual installment amounts were not verified`);
+    // What the subscription costs later is the part a trial price hides, so
+    // it goes next to the charge rather than behind the word "recurring".
+    if (payment.renewal_minor && every) {
+      const renewal = money(payment.renewal_minor);
+      fact("Recurring charge", payment.renewal_starts_on
+        ? `${renewal} every ${every}, from ${payment.renewal_starts_on}`
+        : `${renewal} every ${every}`);
+    } else fact("Recurring charge", "No");
+    // The merchant's page as checkout saw it, so items, quantity and delivery
+    // details can be checked. Only the total above is bound to the approval.
+    const image = el("img", {alt: "Merchant checkout page"});
+    const preview = el("figure", {class: "order-preview", hidden: ""},
+      el("figcaption", {}, "Merchant's page as Bloom saw it. Check the items, quantity and delivery details."),
+      el("div", {class: "order-preview-frame"}, image));
+    fetch(`/api/session/${session.ceremony_id}/order-preview`, {headers: authHeaders, credentials: "same-origin"})
+      .then(response => response.ok ? response.blob() : null)
+      .then(blob => { if (!approvalTerminal && blob?.type === "image/jpeg") { orderPreviewUrl = URL.createObjectURL(blob); image.src = orderPreviewUrl; preview.hidden = false; } })
+      .catch(() => {});
+    // Every field filled on the merchant's page, read just before this
+    // review, so passenger, contact and card-holder details can be checked.
+    const entered = el("section", {class: "order-fields", hidden: ""},
+      el("h3", {}, "Details entered on the merchant's page"));
+    fetch(`/api/session/${session.ceremony_id}/order-fields`, {headers: authHeaders, credentials: "same-origin"})
+      .then(response => response.ok ? response.json() : [])
+      .then(fields => {
+        if (approvalTerminal || !Array.isArray(fields) || !fields.length) return;
+        const table = el("table", {});
+        for (const field of fields) table.append(el("tr", {}, el("th", {scope: "row"}, field.label || "(no label)"), el("td", {}, field.value)));
+        entered.append(table, el("p", {class: "order-fields-note"}, "Read from the page as it will be submitted. Card number and security code are not shown."));
+        entered.hidden = false;
+      })
+      .catch(() => {});
+    reviewNode.replaceChildren(facts, entered, preview, el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description), el("p", {}, "Bloom reports the merchant's confirmation; it does not verify your bank charge."));
+  } else if (effect.kind === "manual_checkout" && !effect.card_id) {
+    document.getElementById("page-title").textContent = "Open Bloom's browser";
+    panelKicker.textContent = "Review this request";
+    panelTitle.textContent = "Your task";
+    approve.textContent = "Open browser with passkey";
+    document.getElementById("page-lede").textContent = "Continue where your agent stopped. No payment is approved and no saved card is shared.";
+    statusNode.textContent = "";
+    const steps = effect.agent_description.split(/(?<=[.!?])\s+(?=[A-Z])|\n+/u).filter(Boolean);
+    const instructions = el("details", {class: "agent-instructions", open: ""},
+      el("summary", {}, "Agent instructions · not verified by Bloom"),
+      el("ul", {}, ...steps.map(step => el("li", {}, step))));
+    reviewNode.replaceChildren(facts, instructions,
+      el("p", {class: "handoff-return"}, "When finished, click Done to return control to your agent."));
+  } else if (effect.kind === "manual_checkout") {
+    approve.textContent = "Open private view with passkey";
+    document.getElementById("page-lede").textContent = "Payment facts could not be verified. Open the private view to finish yourself. No saved card will be released and no automated payment is approved.";
+    reviewNode.replaceChildren(facts, el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description));
+  } else reviewNode.replaceChildren(facts);
+  const expiry = el("p", {class: "expiry"});
+  if (handoff) reviewNode.prepend(expiry);
+  else reviewNode.append(expiry);
+  startExpiry(session, expiry);
+}
+
 const explorerAnchor = (explorer, value, label) =>
   el("a", {href: explorer.url, class: "ceremony-address-link", target: "_blank",
     rel: "noopener noreferrer", referrerpolicy: "no-referrer",
@@ -1408,6 +1568,7 @@ const explorerAnchor = (explorer, value, label) =>
     el("code", {}, value));
 
 function renderReview(session) {
+  if (session.ceremony_kind.startsWith("card_")) return renderCardReview(session);
   const kind = session.ceremony_kind;
   const meta = KINDS[kind] || {title: kind.replace(/_/g, " "), summary: "", button: "Continue with passkey"};
   const manifest = session.review_manifest;
@@ -2171,6 +2332,13 @@ function renderDone(session, result) {
   if (onboardingFrame) { statusNode.textContent = 'Approved. Bloom is checking your setup…'; return; }
   const meta = KINDS[session.ceremony_kind] || {};
   const receipt = result?.receipt_digest || result?.approval_id || "";
+  const crossWallet = session.cross_surface?.wallet_id ||
+    (session.review_manifest?.schema === "bloom.cross_surface_add_review.v1" && session.review_manifest.wallet_name);
+  if (crossWallet) {
+    // A reopened paired enrollment ends exactly like one finished in place.
+    showCrossOutcome(crossDoneOutcome(crossWallet, receipt));
+    return;
+  }
   markDone(`${meta.title || "Ceremony"} — done`);
   reviewNode.replaceChildren(
     el("h3", {class: "result-title ok"}, `${meta.title || "Ceremony"} — done`),
@@ -2226,8 +2394,161 @@ function reportCeremonyError(error, fallback = "Ceremony failed") {
   statusNode.textContent = fallback;
 }
 
+// Raised before any passkey prompt, so the link stays usable.
+class CardFieldError extends Error {}
+
+const CARD_BRANDS = [
+  {name: "Amex", pattern: /^3[47]/, lengths: [15], cvc: 4},
+  {name: "Visa", pattern: /^4/, lengths: [13, 16, 19], cvc: 3},
+  {name: "Mastercard", pattern: /^(5[1-5]|222[1-9]|22[3-9]|2[3-6]|27[01]|2720)/, lengths: [16], cvc: 3},
+  {name: "Discover", pattern: /^(6011|64[4-9]|65)/, lengths: [16, 17, 18, 19], cvc: 3},
+  {name: "Diners Club", pattern: /^(36|38|30[0-5])/, lengths: [14, 15, 16, 17, 18, 19], cvc: 3},
+  {name: "JCB", pattern: /^35(2[89]|[3-8])/, lengths: [16, 17, 18, 19], cvc: 3}
+];
+
+function luhnValid(number) {
+  let sum = 0;
+  [...number].reverse().forEach((digit, i) => {
+    const n = Number(digit) * (i % 2 ? 2 : 1);
+    sum += n > 9 ? n - 9 : n;
+  });
+  return sum % 10 === 0;
+}
+
+// Returns {value} or {error} per field; checked before any passkey prompt.
+const CARD_CHECKS = {
+  "card-number": raw => {
+    const number = raw.replace(/\D/g, "");
+    if (!number) return {error: "Enter the card number."};
+    const brand = CARD_BRANDS.find(b => b.pattern.test(number));
+    const lengths = brand ? brand.lengths : [12, 13, 14, 15, 16, 17, 18, 19];
+    if (!lengths.includes(number.length)) {
+      return {error: `${brand ? brand.name : "Card"} numbers are ${lengths.length > 1 ? `${lengths[0]} to ${lengths.at(-1)}` : lengths[0]} digits.`};
+    }
+    if (!luhnValid(number)) return {error: "This card number has a typo. Check the digits."};
+    return {value: number};
+  },
+  "card-expiry": raw => {
+    const match = /^(\d{2})\/(\d{2})$/.exec(raw);
+    if (!match) return {error: "Enter the expiry as MM/YY, for example 08/29."};
+    const month = Number(match[1]), year = 2000 + Number(match[2]);
+    if (month < 1 || month > 12) return {error: "The month must be 01 to 12."};
+    const now = new Date();
+    if (year * 12 + month < now.getFullYear() * 12 + now.getMonth() + 1) return {error: "This card has expired."};
+    if (year > now.getFullYear() + 20) return {error: "Check the year. It is too far ahead."};
+    return {value: {month, year}};
+  },
+  "card-name": raw => raw ? {value: raw} : {error: "Enter the name as printed on the card."},
+  "card-cvc": raw => {
+    // Signer names the saved card's brand; unknown brands keep 3 or 4 digits.
+    const length = CARD_BRANDS.find(b => b.name === savedCardBrand)?.cvc;
+    if (length ? raw.length === length && /^\d+$/.test(raw) : /^\d{3,4}$/.test(raw)) return {value: raw};
+    return {error: `Enter the ${length || "3 or 4"} digit security code.`};
+  }
+};
+let savedCardBrand = null;
+
+function checkCardField(id) {
+  const input = document.getElementById(id);
+  const result = CARD_CHECKS[id](input.value.trim());
+  input.setAttribute("aria-invalid", result.error ? "true" : "false");
+  document.getElementById(`${id}-error`).textContent = result.error || "";
+  return result;
+}
+
+function setupCardFields() {
+  const number = document.getElementById("card-number");
+  const expiry = document.getElementById("card-expiry");
+  number.addEventListener("input", () => {
+    const digits = number.value.replace(/\D/g, "").slice(0, 19);
+    const groups = /^3[47]/.test(digits) ? [4, 6, 5] : [4, 4, 4, 4, 3];
+    const parts = [];
+    let rest = digits;
+    for (const size of groups) if (rest) { parts.push(rest.slice(0, size)); rest = rest.slice(size); }
+    number.value = parts.join(" ");
+  });
+  expiry.addEventListener("input", event => {
+    let digits = expiry.value.replace(/\D/g, "").slice(0, 4);
+    if (digits.length === 1 && digits > "1") digits = `0${digits}`;
+    const deleting = event.inputType?.startsWith("delete");
+    expiry.value = digits.length > 2 || (digits.length === 2 && !deleting) ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits;
+  });
+  for (const id of Object.keys(CARD_CHECKS)) {
+    const input = document.getElementById(id);
+    input.addEventListener("blur", () => { if (input.value) checkCardField(id); });
+    input.addEventListener("input", () => {
+      if (input.getAttribute("aria-invalid") === "true") checkCardField(id);
+      formError.hidden = true;
+    });
+  }
+}
+
+function cardFieldsInput(session) {
+  if (session.review_manifest.card_effect.kind === "save_traveler") {
+    const traveler = {};
+    for (const field of travelerFields.querySelectorAll("input,select")) {
+      if (!field.checkValidity()) { field.reportValidity(); throw new CardFieldError("Check the traveler details."); }
+      let value = field.value.trim();
+      if (field.required && !value) {field.focus();throw new CardFieldError("Enter the name as on the travel document.");}
+      const key = field.id.slice("traveler-".length);
+      if (key === "nationality" || key === "document_country") value = value.toUpperCase();
+      if (value) traveler[key] = value;
+    }
+    return {traveler};
+  }
+  const ids = session.review_manifest.card_effect.kind === "add" ? ["card-number", "card-expiry", "card-name"]
+    : session.review_manifest.card_effect.kind === "checkout" ? ["card-cvc"] : [];
+  savedCardBrand = session.review_manifest.card?.brand;
+  const results = Object.fromEntries(ids.map(id => [id, checkCardField(id)]));
+  const invalid = ids.find(id => results[id].error);
+  if (invalid) {
+    document.getElementById(invalid).focus();
+    throw new CardFieldError("Fix the highlighted field to continue.");
+  }
+  if (session.review_manifest.card_effect.kind === "add") {
+    const {month, year} = results["card-expiry"].value;
+    return {card: {number: results["card-number"].value, expiry_month: month, expiry_year: year, name: results["card-name"].value}};
+  }
+  return ids.length ? {cvc: results["card-cvc"].value} : {};
+}
+
+// After the passkey approves a card request, Signer has consumed the link.
+function reportCardFailure(session, error) {
+  console.error("Bloom card ceremony failed", error);
+  // Only Broker's refusal is a definite answer. A lost response or a server
+  // error can follow a change Signer already committed.
+  if (!(error?.status >= 400 && error.status < 500)) {
+    statusNode.textContent = "Outcome unknown.";
+    formError.textContent = "Bloom lost the answer to this approval, so the change may already have been made. Ask your agent to check your saved cards and travelers before trying again.";
+    formError.hidden = false;
+    clearInterval(expiryTimer);
+    for (const node of [approve, cancel, cardFields, cardCvcFields, travelerFields]) node.hidden = true;
+    return;
+  }
+  const effect = session.review_manifest?.card_effect?.kind;
+  const action = effect === "save_traveler" ? "Traveler not saved"
+    : effect === "delete_traveler" ? "Traveler not deleted"
+    : effect === "fill_traveler" ? "Autofill not approved"
+    : session.ceremony_kind === "card_add" ? "Card not saved"
+    : session.ceremony_kind === "card_delete" ? "Card not deleted" : "Not approved";
+  const reason = error?.message === "invalid card details"
+    ? "Signer rejected the card details." : (error?.message || "Signer refused the request.");
+  statusNode.textContent = `${action}.`;
+  formError.textContent = `${action}. ${reason} This link is used up; ask your agent for a new one.`;
+  formError.hidden = false;
+  clearInterval(expiryTimer);
+  for (const node of [approve, cancel, cardFields, cardCvcFields, travelerFields]) node.hidden = true;
+}
+
 function reportApprovalFailure(error) {
   if (approvalTerminal) return;
+  if (error instanceof CardFieldError) {
+    formError.textContent = error.message;
+    formError.hidden = false;
+    statusNode.textContent = "Not sent. Nothing was saved or charged.";
+    approve.disabled = false;
+    return;
+  }
   if (error instanceof NoPasskeyHereError) {
     // Retrying on this surface cannot succeed, so approval stays disabled.
     statusNode.textContent = error.message;
@@ -2235,9 +2556,14 @@ function reportApprovalFailure(error) {
   }
   const missingPrf = error?.name === "NotSupportedError" ||
     (typeof error?.message === "string" && error.message.includes("required PRF output"));
-  reportCeremonyError(error, missingPrf
+  const message = missingPrf
     ? "This browser or passkey does not support the required PRF extension. Use a supported browser and passkey."
-    : "Passkey verification failed. Please try again.");
+    : error?.name === "NotAllowedError"
+      ? "The passkey prompt was cancelled or timed out. Nothing was sent. Try again."
+      : "Passkey verification failed. Please try again.";
+  reportCeremonyError(error, message);
+  formError.textContent = message;
+  formError.hidden = false;
   approve.disabled = false;
 }
 
@@ -2349,6 +2675,7 @@ async function outputRecipientFor(session, existingOnly = false) {
   }
 }
 async function clearBrowserState(id) {
+  clearPrivateReview();
   clearSessionToken();
   if (!id || !globalThis.indexedDB) return;
   let database;
@@ -2560,6 +2887,139 @@ function validateCrossPrepared(session, prepared, pairingId) {
     throw new Error("Paired enrollment binding changed");
   }
 }
+// ---- Paired add-passkey presentation ----------------------------------
+// Two people (or one person on two devices) take turns: the new device asks,
+// an existing passkey approves, the new device creates its passkey. The page
+// shows both people, whose turn it is, and one action at a time. None of this
+// changes what is signed, bound or sent.
+function crossIcon(name) {
+  const svg = el("svg", {viewBox: "0 0 24 24", "aria-hidden": "true", focusable: "false",
+    fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round"});
+  const paths = {
+    person: [["circle", {cx: "12", cy: "8", r: "3.6"}], ["path", {d: "M4.8 20c.6-3.9 3.4-6 7.2-6s6.6 2.1 7.2 6"}]],
+    check: [["path", {d: "M5.5 12.5l4.2 4.2L18.5 7.8"}]],
+    info: [["path", {d: "M12 11v6"}], ["path", {d: "M12 7.4v.2"}]],
+    stop: [["path", {d: "M8 8l8 8M16 8l-8 8"}]],
+    clock: [["circle", {cx: "12", cy: "12", r: "7.5"}], ["path", {d: "M12 8v4.4l2.8 1.8"}]]
+  };
+  for (const [tag, attrs] of paths[name]) svg.append(el(tag, attrs));
+  return svg;
+}
+// The shared loading indicator: decorative only, its words carry the state.
+function spinner() { return el("span", {class: "spinner", "aria-hidden": "true"}); }
+function setBusy(button, label) {
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.replaceChildren(spinner(), label);
+}
+function setAction(button, label) {
+  button.removeAttribute("aria-busy");
+  button.textContent = label;
+}
+
+const CROSS_STEPS = [
+  {by: "requester", title: "Get an approval link"},
+  {by: "approver", title: "Check the code and approve"},
+  {by: "requester", title: "Create the new passkey"}
+];
+function crossPeople(cross) {
+  const isSource = cross.role === "source";
+  const wallet = cross.wallet_id;
+  const columns = {};
+  const person = (key, name, role) => {
+    const steps = el("ol", {class: "cross-steps"});
+    CROSS_STEPS.forEach((step, index) => {
+      if (step.by === key) steps.append(el("li", {"data-step": String(index + 1)},
+        el("span", {class: "cross-step-mark", "aria-hidden": "true"}), el("span", {}, step.title)));
+    });
+    const chip = el("p", {class: "cross-chip"});
+    const node = el("div", {class: "cross-person"},
+      el("div", {class: "cross-avatar"}, crossIcon("person")),
+      el("p", {class: "cross-person-name"}, name),
+      el("p", {class: "cross-person-role"}, role),
+      chip, steps);
+    columns[key] = {node, chip, steps, you: (key === "approver") === isSource};
+    return node;
+  };
+  const root = el("div", {class: "cross-people", role: "group", "aria-label": "Who does what"},
+    person("requester", isSource ? "New device" : "You",
+      isSource ? "Will get its own passkey" : "This device gets the new passkey"),
+    el("div", {class: "cross-connector", "aria-hidden": "true"}, el("span", {})),
+    person("approver", isSource ? "You" : "Approver",
+      isSource ? `Your passkey for ${wallet} approves` : `Already has a passkey for ${wallet}`));
+  // `current` is the 1-based step in progress.
+  const setStep = current => {
+    for (const [key, column] of Object.entries(columns)) {
+      const mine = CROSS_STEPS.map((step, i) => ({...step, n: i + 1})).filter(step => step.by === key);
+      const active = CROSS_STEPS[current - 1]?.by === key;
+      const finished = mine.every(step => step.n < current);
+      column.node.dataset.state = active ? "active" : finished ? "done" : "waiting";
+      column.chip.replaceChildren(...(active && !column.you ? [spinner()] : []),
+        active ? (column.you ? "Your turn" : "Their turn") : finished ? "Done" : "Waiting");
+      for (const item of column.steps.children) {
+        const n = Number(item.dataset.step);
+        item.dataset.state = n < current ? "done" : n === current ? "active" : "pending";
+        item.firstChild.replaceChildren(n < current ? crossIcon("check") : String(n));
+      }
+    }
+  };
+  return {root, setStep};
+}
+function crossDetails(cross) {
+  const sameSite = cross.source_origin === cross.destination_origin;
+  return el("details", {class: "ceremony-details"}, el("summary", {}, "Details"),
+    el("dl", {class: "facts"},
+      el("dt", {}, "Wallet"), el("dd", {}, cross.wallet_id),
+      ...(sameSite
+        ? [el("dt", {}, "Site"), el("dd", {}, cross.destination_origin)]
+        : [el("dt", {}, "Existing passkey"), el("dd", {}, cross.source_origin),
+          el("dt", {}, "New passkey"), el("dd", {}, cross.destination_origin)])));
+}
+function crossCode(code, caption) {
+  return el("div", {class: "cross-code"},
+    el("p", {class: "cross-code-label"}, "Confirmation code"),
+    el("p", {class: "cross-code-digits", "aria-label": code.split("").join(" ")},
+      code.slice(0, 3), el("span", {class: "cross-code-gap"}), code.slice(3)),
+    caption ? el("p", {class: "cross-code-caption"}, caption) : null);
+}
+function walletName(name) { return el("strong", {class: "cross-wallet"}, name); }
+// A finished paired enrollment, whatever its outcome, is one short message:
+// no code, countdown, steps or controls are left on screen.
+function showCrossOutcome({tone, title, lines = [], receipt = ""}) {
+  approvalTerminal = true;
+  clearInterval(expiryTimer);
+  const deadline = document.getElementById("review-deadline");
+  if (deadline) deadline.textContent = "";
+  approve.hidden = true;
+  cancel.hidden = true;
+  const actions = document.getElementById("ceremony-actions");
+  if (actions) actions.hidden = true;
+  document.getElementById("ceremony-page")?.classList.add("cross-outcome");
+  const pageTitle = document.getElementById("page-title");
+  if (pageTitle) pageTitle.textContent = "";
+  const pageLede = document.getElementById("page-lede");
+  if (pageLede) pageLede.textContent = "Add a passkey";
+  document.getElementById("cross-outcome-icon")?.remove();
+  panelTitle.before?.(el("div", {id: "cross-outcome-icon", class: "cross-outcome-icon", "data-tone": tone},
+    crossIcon({success: "check", info: "info", danger: "stop", expired: "clock"}[tone] || "info")));
+  panelTitle.textContent = title;
+  statusNode.textContent = "";
+  reviewNode.replaceChildren(
+    ...lines.map(line => el("p", {class: "summary"}, ...[].concat(line))),
+    ...(receipt ? [el("details", {class: "ceremony-details"}, el("summary", {}, "Receipt"),
+      el("dl", {class: "facts"}, el("dt", {}, "Receipt"), el("dd", {}, el("code", {}, receipt))))] : []));
+  // The control that had focus is gone; move focus to the outcome so it is
+  // read out and keyboard users are not left on the document.
+  panelTitle.setAttribute?.("tabindex", "-1");
+  panelTitle.focus?.({preventScroll: true});
+}
+function crossDoneOutcome(wallet, receipt) {
+  return {tone: "success", title: "Passkey added", receipt, lines: [
+    ["This device can now approve for ", walletName(wallet), "."],
+    "The wallet and its addresses are unchanged. You can close this tab."
+  ]};
+}
+
 async function finishAlreadyRegistered(session, state) {
   const wallet = session.cross_surface.wallet_id;
   try {
@@ -2573,15 +3033,10 @@ async function finishAlreadyRegistered(session, state) {
   if (crossSurfaceState === state) stopCrossSurface();
   clearInterval(expiryTimer);
   clearSessionToken();
-  approve.hidden = true;
-  cancel.hidden = true;
-  markDone(`This device can already approve for ${wallet}`);
-  statusNode.textContent = "Nothing to add.";
-  reviewNode.replaceChildren(
-    el("h3", {class: "result-title ok"}, `This device can already approve for ${wallet}`),
-    el("p", {class: "summary"}, `Your passkey provider already has a passkey for ${wallet}, so there's nothing to add. This usually means your passkeys sync between your devices (for example through iCloud Keychain, Google Password Manager or 1Password), or you registered this device earlier.`),
-    el("p", {class: "summary"}, "You can close this page. Nothing has changed.")
-  );
+  showCrossOutcome({tone: "info", title: "This device already has a passkey", lines: [
+    ["Your passkey provider already has a passkey for ", walletName(wallet), ", so there's nothing to add. This usually means your passkeys sync between your devices (for example through iCloud Keychain, Google Password Manager or 1Password), or you registered this device earlier."],
+    "Nothing has changed. You can close this tab."
+  ]});
 }
 async function loadCrossSurface(session) {
   const cross = session.cross_surface;
@@ -2596,61 +3051,77 @@ async function loadCrossSurface(session) {
     throw new Error("Paired enrollment expired");
   }
   crossSurfaceState = state;
-  const terminate = message => {
+  const wallet = cross.wallet_id;
+  // Set once Broker confirms the approval or enrollment; nothing stale may
+  // repaint over that outcome.
+  let confirmed = false;
+  const terminate = outcome => {
     if (crossSurfaceState !== state) return;
     stopCrossSurface();
     approve.disabled = true;
     cancel.disabled = true;
     clearInterval(expiryTimer);
-    statusNode.textContent = message;
+    showCrossOutcome(outcome);
   };
-  state.expiry = setTimeout(() => terminate("Paired enrollment expired. Start again from Bloom."),
+  const expired = {tone: "expired", title: "This request expired", lines: [
+    ["Start again from Bloom if you still want to add a passkey to ", walletName(wallet), "."]
+  ]};
+  state.expiry = setTimeout(() => terminate(expired),
     Math.min(state.expiresAt - Date.now(), 10 * 60 * 1000));
   for (const fields of [recoveryFields, exportFields, importFields, genericFields]) fields.hidden = true;
-  document.getElementById("page-title").textContent = "Add a wallet passkey";
-  document.getElementById("page-lede").textContent = "Approve with a passkey this wallet already has, then create one on the new device.";
-  panelTitle.textContent = cross.role === "source" ? "Approve the new device" : "Prepare this device";
-  panelKicker.textContent = "Paired enrollment";
-  const sameSite = cross.source_origin === cross.destination_origin;
-  const facts = el("dl", {class: "facts"},
-    el("dt", {}, "Wallet"), el("dd", {}, cross.wallet_id),
-    ...(sameSite
-      ? [el("dt", {}, "Site"), el("dd", {}, cross.destination_origin)]
-      : [el("dt", {}, "Existing passkey"), el("dd", {}, cross.source_origin),
-        el("dt", {}, "New passkey"), el("dd", {}, cross.destination_origin)]));
-  const instructions = el("p", {class: "summary"});
-  const step = el("div");
-  const expiry = el("p", {class: "expiry"});
-  reviewNode.replaceChildren(facts, instructions, step, expiry);
-  startExpiry(session, expiry);
+  const isSource = cross.role === "source";
+  document.getElementById("ceremony-page")?.classList.add("cross-page");
+  document.getElementById("page-lede").textContent = "Add a passkey";
+  const pageTitle = document.getElementById("page-title");
+  panelKicker.textContent = "Add a passkey";
+  panelTitle.replaceChildren(isSource ? "Approve a new passkey for " : "Add a passkey to ", walletName(wallet));
+  const people = crossPeople(cross);
+  const card = el("section", {class: "cross-card", "aria-live": "polite"});
+  const showCard = (step, title, ...body) => {
+    pageTitle.textContent = `Step ${step} of 3`;
+    people.setStep(step);
+    card.replaceChildren(el("h2", {class: "cross-card-title"}, title), ...body);
+  };
+  reviewNode.replaceChildren(people.root, card, crossDetails(cross));
+  // The header keeps the one deadline; nothing in the body repeats it.
+  startExpiry(session, el("span"));
   cancel.onclick = async () => {
     // Discard the local recipient immediately even if cancellation cannot reach Broker.
-    terminate("Cancelled. You may close this tab.");
+    terminate({tone: "info", title: "Cancelled", lines: isSource
+      ? [["You cancelled this approval for ", walletName(wallet), "."], "You can close this tab."]
+      : [["You cancelled adding a passkey to ", walletName(wallet), "."], "You can close this tab."]});
     try { await mutate(`/api/session/${ceremonyId}/cancel`, {}); }
-    catch (_) { statusNode.textContent = "This tab is cancelled. The server will also expire the request."; }
+    catch (_) {
+      if (!confirmed) statusNode.textContent = "This tab is cancelled. The server will also expire the request.";
+    }
   };
   const fail = error => {
-    terminate("Paired enrollment could not finish. Start again from Bloom.");
     // Never log request bodies, capabilities or passkey extension output.
-    if (error?.name === "NotSupportedError") {
-      statusNode.textContent = "This browser or passkey does not support the required PRF extension. Use a supported browser and passkey.";
-    }
+    const lines = error?.name === "NotSupportedError"
+      ? ["This browser or passkey does not support the required PRF extension. Use a supported browser and passkey, then start again from Bloom."]
+      : ["Something went wrong before this finished. Start again from Bloom to try again."];
+    terminate({tone: "danger", title: "Couldn't add the passkey", lines});
     void mutate(`/api/session/${ceremonyId}/cancel`, {}).catch(() => {});
   };
-  if (cross.role === "source") {
+  if (isSource) {
     const prepared = cross.source_prepared;
     validateCrossPrepared(session, prepared);
-    instructions.textContent = "Compare this code with the one on the new device. Continue only if you started this there and the codes match.";
-    step.append(el("p", {}, el("strong", {}, prepared.pairing.confirmation_code)));
-    const confirmed = el("input", {type: "checkbox"});
-    step.append(el("label", {}, confirmed, " I started this on the new device and the code matches"));
-    approve.textContent = "Approve with existing passkey";
+    const code = prepared.pairing.confirmation_code;
+    const codeChecked = el("input", {type: "checkbox"});
+    showCard(2, "Check the code",
+      el("p", {class: "summary"}, "Someone — maybe you, on another device — asked to add a passkey to ",
+        walletName(wallet), ". Your existing passkey is needed to approve it."),
+      crossCode(code, "The new device shows a code too. Only approve if it's the same."),
+      el("label", {class: "choice cross-confirm"}, codeChecked,
+        el("span", {}, "I know about this request and the new device shows this code")));
+    setAction(approve, "Approve with passkey");
     approve.disabled = true;
-    confirmed.onchange = () => { approve.disabled = !confirmed.checked || crossSurfaceState !== state; };
-    statusNode.textContent = "Check the code on the new device before approving.";
+    codeChecked.onchange = () => { approve.disabled = !codeChecked.checked || crossSurfaceState !== state; };
+    statusNode.textContent = "";
     approve.onclick = async () => {
-      if (!confirmed.checked) return;
-      approve.disabled = true;
+      if (!codeChecked.checked) return;
+      codeChecked.disabled = true;
+      setBusy(approve, "Waiting for passkey…");
       let prf;
       try {
         requireCrossSurface(state);
@@ -2659,6 +3130,9 @@ async function loadCrossSurface(session) {
         if (!prf || prf.length !== 32) {
           throw new DOMException("Passkey PRF is required", "NotSupportedError");
         }
+        // A prompt can resolve after cancel or expiry; never redraw a finished page.
+        requireCrossSurface(state);
+        setBusy(approve, "Sending approval…");
         const encrypted = await hpkeSeal(decodeUrl(prepared.source_hpke_recipient_key),
           te.encode("bloom-cross-surface-source-prf/v1"),
           te.encode(canonicalJson(crossSurfaceAad(prepared, "source_prf"))), prf);
@@ -2666,18 +3140,29 @@ async function loadCrossSurface(session) {
         await mutate(`/api/cross/${ceremonyId}/authorize`, {
           authority_assertion: assertionJson(credential), encrypted_authority_prf: encrypted
         });
-        terminate("Approved. Finish on the new device, where its passkey is created. Nothing is active until then.");
+        const approved = {tone: "success", title: "Approved", lines: [
+          "Now finish on the new device: it will ask to create its passkey.",
+          ["Nothing changes on ", walletName(wallet), " until then. You can close this tab."]
+        ]};
+        confirmed = true;
+        terminate(approved);
+        // Broker accepted the approval; that outranks a local cancel or
+        // expiry that landed while the request was in flight.
+        showCrossOutcome(approved);
       } catch (error) { fail(error); }
       finally { prf?.fill(0); }
     };
     return;
   }
-  instructions.textContent = "Keep this page open. Next you get a link to approve with a passkey this wallet already has.";
-  statusNode.textContent = "Prepare this device to receive the approval.";
-  approve.textContent = "Prepare enrollment";
+  showCard(1, "Get an approval link",
+    el("p", {class: "summary"}, "Adding a passkey takes two people, or you on two devices. Someone who already has a passkey for ",
+      walletName(wallet), " approves, then this device creates its own passkey."),
+    el("p", {class: "summary muted"}, "Keep this page open until you're done."));
+  statusNode.textContent = "";
+  setAction(approve, "Get approval link");
   approve.disabled = false;
   approve.onclick = async () => {
-    approve.disabled = true;
+    setBusy(approve, "Getting link…");
     try {
       requireCrossSurface(state);
       const pair = await crypto.subtle.generateKey({name: "X25519"}, false, ["deriveBits"]);
@@ -2696,28 +3181,34 @@ async function loadCrossSurface(session) {
       state.expiresAt = Math.min(state.expiresAt, Number(started.expires_at_ms));
       if (!Number.isFinite(state.expiresAt)) throw new Error("Invalid pairing expiry");
       const hostOnly = cross.source_origin.startsWith("http://localhost:");
-      const linkActions = el("div", {class: "result-actions"});
-      if (typeof navigator.share === "function") {
-        const share = el("button", {type: "button"}, "Share link");
-        share.onclick = () => { navigator.share({url: sourceUrl.href}).catch(() => {}); };
-        linkActions.append(share);
-      }
-      if (navigator.clipboard?.writeText) {
-        const copy = el("button", {type: "button"}, "Copy link");
-        copy.onclick = () => {
-          navigator.clipboard.writeText(sourceUrl.href)
-            .then(() => { copy.textContent = "Copied"; })
-            .catch(() => {});
-        };
-        linkActions.append(copy);
-      }
-      step.replaceChildren(el("p", {}, el("strong", {}, started.confirmation_code)),
-        el("a", {href: sourceUrl.href, target: "_blank", rel: "noopener noreferrer"}, "Open approval link"),
-        linkActions,
-        el("p", {}, hostOnly
-          ? "Open this link in a browser on your Bloom host. Compare the code before approving."
-          : `Open this link on a device that already has a passkey for ${cross.wallet_id}, such as the one you first set it up on. Compare the code before approving.`));
-      statusNode.textContent = "Waiting for your existing passkey approval…";
+      // The link is shown as text and copied; it is never opened from here.
+      const linkField = el("input", {type: "text", readonly: "", class: "cross-link-field",
+        "aria-label": "Approval link", spellcheck: "false"});
+      linkField.value = sourceUrl.href;
+      linkField.onfocus = () => linkField.select();
+      const copy = el("button", {type: "button", class: "secondary cross-copy"}, "Copy link");
+      copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(sourceUrl.href);
+          copy.replaceChildren(crossIcon("check"), "Copied");
+          setTimeout(() => { copy.textContent = "Copy link"; }, 2000);
+        } catch (_) {
+          // Without clipboard access the selected text can still be copied by hand.
+          linkField.focus();
+          linkField.select();
+        }
+      };
+      showCard(2, "Send this link to the approver",
+        el("p", {class: "summary"}, ...(hostOnly
+          ? ["Open it in a browser on your Bloom host — that's where the passkey for ", walletName(wallet), " is."]
+          : ["Send it to someone who already has a passkey for ", walletName(wallet),
+            ", or open it on another of your devices that has one."])),
+        el("div", {class: "cross-link"}, linkField, copy),
+        crossCode(started.confirmation_code, "The approver sees this code too. They should only approve if it matches."));
+      // Nothing to press until the approver acts; the action bar shows the wait
+      // where every other step shows its progress.
+      statusNode.textContent = "";
+      setBusy(approve, "Waiting for approver…");
       const poll = async () => {
         try {
           requireCrossSurface(state);
@@ -2743,12 +3234,15 @@ async function loadCrossSurface(session) {
             te.encode(canonicalJson(crossSurfaceAad(prepared, "handoff"))), handoff.encrypted_capability);
           requireCrossSurface(state);
           if (state.capability.length !== 32) throw new Error("Invalid handoff");
-          step.replaceChildren(el("p", {}, "The existing passkey authorized this destination. Create the new passkey here to finish."));
-          statusNode.textContent = "Ready to enroll. Your wallet's addresses stay the same.";
-          approve.textContent = "Create destination passkey";
+          showCard(3, "Create the passkey on this device",
+            el("p", {class: "summary"}, "The approver said yes. Your device will now ask you to create a passkey for ",
+              walletName(wallet), ". The wallet's addresses stay the same."));
+          statusNode.textContent = "";
+          setAction(approve, "Create passkey");
+          approve.hidden = false;
           approve.disabled = false;
           approve.onclick = async () => {
-            approve.disabled = true;
+            setBusy(approve, "Waiting for passkey…");
             let newPrf;
             try {
               requireCrossSurface(state);
@@ -2770,6 +3264,8 @@ async function loadCrossSurface(session) {
               // Both attestation and a fresh assertion are mandatory on this leg.
               newPrf = await ensureNewCredentialPrf(options, created, 1, true);
               if (newPrf.prf.length !== 32) throw new Error("Invalid passkey PRF");
+              requireCrossSurface(state);
+              setBusy(approve, "Adding passkey…");
               const encrypted = await hpkeSeal(decodeUrl(prepared.destination_hpke_recipient_key),
                 te.encode("bloom-cross-surface-destination-prf/v1"),
                 te.encode(canonicalJson(crossSurfaceAad(prepared, "destination_prf"))), newPrf.prf);
@@ -2788,11 +3284,13 @@ async function loadCrossSurface(session) {
                 if (!recovered.ok) throw error;
                 result = await recovered.json();
               }
-              terminate("New passkey enrolled.");
-              renderDone(session, result);
+              const receipt = result?.receipt_digest || result?.approval_id || "";
+              confirmed = true;
+              terminate(crossDoneOutcome(wallet, receipt));
+              // Enrollment committed; that outranks a local cancel or expiry
+              // that landed while the request was in flight.
+              showCrossOutcome(crossDoneOutcome(wallet, receipt));
               clearSessionToken();
-              approve.hidden = true;
-              cancel.hidden = true;
             } catch (error) { fail(error); }
             finally { newPrf?.prf.fill(0); }
           };
@@ -3643,7 +4141,12 @@ function renderPreview(name) {
   if (actions) actions.hidden = true;
 }
 
+// The page opens with a loading indicator; whatever load() ends on replaces it.
 async function load() {
+  try { return await loadCeremony(); }
+  finally { statusNode.removeAttribute?.("data-busy"); }
+}
+async function loadCeremony() {
   if (walletPath) {
     const wallet = decodeURIComponent(walletPath.slice("/wallet/".length));
     const response = await fetch(`/api/wallet/${encodeURIComponent(wallet)}`, {credentials: "same-origin", cache: "no-store"});
@@ -3782,6 +4285,10 @@ async function load() {
   // Rendering applies the deadline and must have the final say on whether
   // approval is enabled, including a page first opened after its deadline.
   approve.disabled = false;
+  setupCardFields();
+  cardFields.hidden = session.review_manifest?.card_effect?.kind !== "add";
+  travelerFields.hidden = session.review_manifest?.card_effect?.kind !== "save_traveler";
+  cardCvcFields.hidden = session.review_manifest?.card_effect?.kind !== "checkout";
   renderReview(session);
   recoveryFields.hidden = session.ceremony_kind !== "wallet_recovery";
   exportFields.hidden = session.ceremony_kind !== "wallet_export";
@@ -3815,6 +4322,13 @@ async function load() {
       approve.disabled = true;
       await clearBrowserState(ceremonyId);
       clearInterval(expiryTimer);
+      // The stopped timer would leave a frozen countdown and the in-progress
+      // status beside the outcome.
+      statusNode.textContent = "";
+      document.getElementById("review-deadline").textContent = "";
+      document.getElementById("action-expiry").textContent = "";
+      // Hides both buttons with the footer.
+      document.getElementById("ceremony-actions").hidden = true;
       panelKicker.textContent = "Done";
       panelTitle.textContent = "Cancelled — nothing was signed";
       const pageTitle = document.getElementById("page-title");
@@ -3825,8 +4339,6 @@ async function load() {
         "You cancelled this ceremony. No signature was created and nothing was broadcast."));
       if (session.ceremony_kind === "wallet_export" && session.signer_contribution?.wallet_id) reviewNode.append(
         el("p", {}, el("a", {href: walletPageUrl(session.signer_contribution.wallet_id)}, "Return to wallet — backup was cancelled")));
-      cancel.hidden = true;
-      approve.hidden = true;
       notifyOnboarding('canceled');
     } catch (error) {
       // An expiry that landed while cancelling stays terminal: its message
@@ -3895,7 +4407,28 @@ async function run(session) {
   let secret = null;
   let credentialId = null;
 
-  if (kind === "wallet_registration" || (kind === "wallet_import" && !legacyPasskeyImport)) {
+  if (kind.startsWith("card_")) {
+    const cardInput = cardFieldsInput(session);
+    let prf;
+    if (session.webauthn_options.registration_user_handle) {
+      const created = await createCredential(session, 0);
+      // Signer requires the second assertion, even when creation returns PRF.
+      const confirmed = await ensureNewCredentialPrf(session, created, 1, true);
+      credentialId = encodeUrl(created.rawId);
+      prf = confirmed.prf;
+      proof = {kind: "registration", attestation: attestationJson(created), prf_assertion: confirmed.assertion};
+    } else {
+      const assertion = await getCredential(session, 0);
+      credentialId = encodeUrl(assertion.rawId);
+      prf = prfResult(assertion);
+      if (!prf) throw new Error("This passkey did not return required PRF output");
+      proof = {kind: "assertion", assertion: assertionJson(assertion)};
+    }
+    const input = {credential_prf: encodeUrl(prf), ...cardInput};
+    secret = te.encode(canonicalJson(input));
+    prf.fill(0);
+    for (const field of [...cardFields.querySelectorAll("input"), ...cardCvcFields.querySelectorAll("input"), ...travelerFields.querySelectorAll("input,select")]) field.value = "";
+  } else if (kind === "wallet_registration" || (kind === "wallet_import" && !legacyPasskeyImport)) {
     const created = await createCredential(session, 0);
     const prf = await ensureNewCredentialPrf(session, created, 1);
     credentialId = encodeUrl(created.rawId);
@@ -4026,7 +4559,10 @@ async function run(session) {
     const recovered = await fetch(`/api/session/${ceremonyId}/result`, {
       headers: authHeaders
     });
-    if (!recovered.ok) throw error;
+    if (!recovered.ok) {
+      if (kind.startsWith("card_")) return reportCardFailure(session, error);
+      throw error;
+    }
     result = await recovered.json();
   }
   try {
@@ -4053,7 +4589,31 @@ function browserResultAad(session, contribution) {
 }
 async function finishBrowserResult(session, result) {
   approvalTerminal = true;
+  clearPrivateReview();
   approve.disabled = true;
+  if (session.ceremony_kind.startsWith("card_")) {
+    const effect = session.review_manifest.card_effect;
+    statusNode.textContent = effect.kind === "manual_checkout" ? (effect.card_id ? "Private view authorized. No saved card was released." : "Bloom's browser is yours. Click Done there to hand it back.") : effect.kind === "site_checkout" ? "Approved. Bloom is placing the order with your saved payment method; the outcome is reported by the shop." : session.ceremony_kind === "card_checkout" ? "Approved. Checkout is continuing; the outcome is reported by the merchant." : session.ceremony_kind === "card_add" ? "Card saved. You can close this page." : "Card deleted. You can close this page.";
+    clearInterval(expiryTimer);
+    if (effect.kind === "save_traveler") statusNode.textContent = "Traveler saved privately. You can close this page.";
+    if (effect.kind === "delete_traveler") statusNode.textContent = "Traveler deleted. You can close this page.";
+    if (effect.kind === "fill_traveler") statusNode.textContent = "Approved. Bloom is filling these traveler fields privately. No payment was approved.";
+    cardFields.hidden = true;
+    travelerFields.hidden = true;
+    cardCvcFields.hidden = true;
+    approve.hidden = true;
+    cancel.hidden = true;
+    if (result.challenge_url) {
+      const link = el("a", {href: result.challenge_url, target: "_blank", rel: "noopener noreferrer", class: "primary-link"}, effect.kind === "manual_checkout" && !effect.card_id ? "Open Bloom's browser" : "Open private checkout view");
+      reviewNode.append(el("p", {}, link));
+      window.open(result.challenge_url, "_blank", "noopener,noreferrer");
+      // Popup blockers need a retry link. Retain this capability for at most
+      // one minute, then require a fresh status/view from Checkout.
+      setTimeout(() => { link.removeAttribute("href"); link.remove(); }, 60_000);
+    }
+    await clearBrowserState(ceremonyId);
+    return;
+  }
   const contribution = session.signer_contribution;
   statusNode.textContent = "Completed.";
   clearInterval(expiryTimer);
@@ -4146,6 +4706,7 @@ async function mutate(url, body) {
     } catch (_) {}
     const error = new Error(detail || `Ceremony request failed (${response.status})`);
     error.retryAfterMs = retryAfterMs;
+    error.status = response.status;
     throw error;
   }
   return response.status === 204 ? null : response.json();

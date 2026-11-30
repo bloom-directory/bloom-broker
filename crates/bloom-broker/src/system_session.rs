@@ -174,7 +174,7 @@ pub(crate) async fn verify_solana_live(
         .encoded()
         .replace('-', "+")
         .replace('_', "/");
-    while encoded.len() % 4 != 0 {
+    while !encoded.len().is_multiple_of(4) {
         encoded.push('=');
     }
     let request = serde_json::json!([

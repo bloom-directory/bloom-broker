@@ -34,10 +34,10 @@ use crate::{
     journal::{BrokerJournal, JournalError, ReservationState},
     signer_client::BrokerSignerClient,
     translation::{
-        approval as translate_approval, custody as translate_custody, error as translate_error,
-        key as translate_key, policy as translate_policy, revocation as translate_revocation,
-        service as translate_service, signing as translate_signing,
-        wallet_account as translate_wallet_account,
+        approval as translate_approval, cards as translate_cards, custody as translate_custody,
+        error as translate_error, key as translate_key, policy as translate_policy,
+        revocation as translate_revocation, service as translate_service,
+        signing as translate_signing, wallet_account as translate_wallet_account,
     },
 };
 
@@ -247,6 +247,61 @@ impl BrokerRpcService {
             self.require_network_containment()?;
         }
         match request {
+            Request::TravelerList(_) => Ok(Response::TravelerList(
+                self.ceremony
+                    .traveler_list()?
+                    .into_iter()
+                    .map(translate_cards::traveler)
+                    .collect(),
+            )),
+            Request::TravelerSave(request) => {
+                Ok(Response::TravelerSave(self.ceremony.prepare_card(
+                    request.operation_id,
+                    bloom_signer_api::CardEffect::SaveTraveler {
+                        traveler_id: request.traveler_id,
+                        label: request.label,
+                    },
+                    self.clock.now_ms(false)?,
+                )?))
+            }
+            Request::TravelerDelete(request) => {
+                Ok(Response::TravelerDelete(self.ceremony.prepare_card(
+                    request.operation_id,
+                    bloom_signer_api::CardEffect::DeleteTraveler {
+                        traveler_id: request.traveler_id,
+                    },
+                    self.clock.now_ms(false)?,
+                )?))
+            }
+            Request::CardList(_) => Ok(Response::CardList(
+                self.ceremony
+                    .card_list()?
+                    .into_iter()
+                    .map(translate_cards::card)
+                    .collect(),
+            )),
+            Request::CardAdd(request) => Ok(Response::CardAdd(self.ceremony.prepare_card(
+                request.operation_id,
+                bloom_signer_api::CardEffect::Add {
+                    card_id: request.card_id,
+                    label: request.label,
+                },
+                self.clock.now_ms(false)?,
+            )?)),
+            Request::CardDelete(request) => Ok(Response::CardDelete(self.ceremony.prepare_card(
+                request.operation_id,
+                bloom_signer_api::CardEffect::Delete {
+                    card_id: request.card_id,
+                },
+                self.clock.now_ms(false)?,
+            )?)),
+            Request::CardStatus(request) => Ok(Response::CardStatus(translate_cards::status(
+                self.ceremony.card_status(&request.operation_id)?,
+            ))),
+            Request::CardCancel(request) => Ok(Response::CardCancel(translate_cards::status(
+                self.ceremony
+                    .card_cancel(&request.operation_id, self.clock.now_ms(false)?)?,
+            ))),
             Request::SystemHello(_) => Err(ProtocolError::new(
                 ProtocolErrorCode::UnknownMethod,
                 "system.hello is consumed by the authenticated transport",
@@ -271,12 +326,11 @@ impl BrokerRpcService {
                     let revoke_id = session_member_revoke_operation_id(&request.operation_id, &id);
                     if let Some(record) =
                         self.journal.approval_record(&id).map_err(journal_error)?
+                        && let Some(activation) = record.activation_operation_id
                     {
-                        if let Some(activation) = record.activation_operation_id {
-                            let _ = self
-                                .ceremony
-                                .cancel(&OperationId::new(activation)?, self.clock.now_ms(false)?);
-                        }
+                        let _ = self
+                            .ceremony
+                            .cancel(&OperationId::new(activation)?, self.clock.now_ms(false)?);
                     }
                     self.authority
                         .revoke_local_approval(&id)
@@ -367,12 +421,11 @@ impl BrokerRpcService {
                         translate_revocation::revoke_request_to_signer(request.clone()),
                     ))
                     .await;
-                if let Err(error) = result {
-                    if error.code != ProtocolErrorCode::ApprovalNotFound
-                        || !self.unactivated_approval_is_closed(&request.approval_id)?
-                    {
-                        return Err(error);
-                    }
+                if let Err(error) = result
+                    && (error.code != ProtocolErrorCode::ApprovalNotFound
+                        || !self.unactivated_approval_is_closed(&request.approval_id)?)
+                {
+                    return Err(error);
                 }
                 Ok(Response::SealedApprovalRevoke(
                     self.approval_public_status(&request.approval_id)?,
@@ -858,9 +911,9 @@ impl BrokerRpcService {
             }
             Request::CeremonyStatus(request) => {
                 let operation_id = OperationId::new(request.id.as_str().to_owned())?;
+                self.sweep_overdue_ceremonies();
                 Ok(Response::CeremonyStatus(
-                    self.ceremony
-                        .current_public_status(&operation_id, self.clock.now_ms(false)?)?,
+                    self.ceremony.public_status(&operation_id)?,
                 ))
             }
             Request::CeremonyCancel(request) => {
@@ -959,6 +1012,17 @@ impl BrokerRpcService {
                 .authority
                 .subject_declares_operation_class(&request.terms.subject, safe_class)
                 .map_err(authority_error)?;
+        // Builder orders stay out of the exact-only list, since sessions sign
+        // them under reusable grants, but an exact one must be reviewed so
+        // Broker can bound its fee.
+        let builder_petal = matches!(request.terms.subject, ApprovalSubject::Petal { .. })
+            && self
+                .authority
+                .subject_declares_operation_class(
+                    &request.terms.subject,
+                    crate::message_review::hyperliquid::BUILDER_ORDER_CLASS,
+                )
+                .map_err(authority_error)?;
         match &request.terms.selector {
             ApprovalSelector::NativeSession { scope } => {
                 scope.validate()?;
@@ -1003,6 +1067,12 @@ impl BrokerRpcService {
                 }
             }
             ApprovalSelector::Exact { .. } => {
+                if builder_petal && request.message_review_payloads.is_empty() {
+                    return Err(ProtocolError::new(
+                        ProtocolErrorCode::SelectorMismatch,
+                        "This message operation requires a review envelope; upgrade Bloom Machine and the Petal",
+                    ));
+                }
                 if crate::message_review::is_system_x402(&request.terms.subject)
                     && request.message_review_payloads.is_empty()
                 {
@@ -1193,13 +1263,31 @@ impl BrokerRpcService {
         Ok(status)
     }
 
+    /// Ceremonies expire only when something sweeps them, so status reads
+    /// sweep first: an overdue ceremony must not read as awaiting the owner.
+    /// Best-effort, because status must stay readable (AC-18) while the
+    /// clock or the audit journal is latched.
+    fn sweep_overdue_ceremonies(&self) {
+        if let Err(error) = self
+            .clock
+            .now_ms(false)
+            .and_then(|now_ms| self.ceremony.expire_sessions(now_ms))
+        {
+            tracing::warn!(
+                event = "ceremony.status_sweep_failed",
+                protocol_error_code = error.code.as_str(),
+                "Broker answered a status read without sweeping overdue ceremonies"
+            );
+        }
+    }
+
     fn attach_pending_approval_ceremony(
         &self,
         status: &mut bloom_broker_api::ApprovalPublicStatus,
     ) -> Result<(), ProtocolError> {
-        if let Some((url, expires_at_ms)) = self
-            .ceremony
-            .pending_approval_ceremony(&status.approval_id, self.clock.now_ms(false)?)?
+        self.sweep_overdue_ceremonies();
+        if let Some((url, expires_at_ms)) =
+            self.ceremony.pending_approval_ceremony(&status.approval_id)
         {
             status.ceremony_url = Some(url);
             status.ceremony_expires_at_ms = Some(expires_at_ms);
@@ -1378,31 +1466,28 @@ impl BrokerRpcService {
                 ProtocolError::new(ProtocolErrorCode::ApprovalNotFound, "approval not found")
             })?;
         terms.validate()?;
-        if terms.session_budget.is_some()
-            || matches!(terms.selector, ApprovalSelector::NativeSession { .. })
-        {
-            if let Some(stored) = self
+        if (terms.session_budget.is_some()
+            || matches!(terms.selector, ApprovalSelector::NativeSession { .. }))
+            && let Some(stored) = self
                 .journal
                 .operation(&request.operation_id)
                 .map_err(journal_error)?
+            && let Some(result) = stored.result
+        {
+            let digest = self
+                .authority
+                .request_operation_digest(&request)
+                .map_err(authority_error)?;
+            if stored.is_batch != is_batch
+                || stored.operation_digest != digest
+                || request.operation_digest != digest
             {
-                if let Some(result) = stored.result {
-                    let digest = self
-                        .authority
-                        .request_operation_digest(&request)
-                        .map_err(authority_error)?;
-                    if stored.is_batch != is_batch
-                        || stored.operation_digest != digest
-                        || request.operation_digest != digest
-                    {
-                        return Err(ProtocolError::new(
-                            ProtocolErrorCode::OperationIdConflict,
-                            "session replay changed immutable signing identity",
-                        ));
-                    }
-                    return Ok(result);
-                }
+                return Err(ProtocolError::new(
+                    ProtocolErrorCode::OperationIdConflict,
+                    "session replay changed immutable signing identity",
+                ));
             }
+            return Ok(result);
         }
         let pump_review = terms.session_budget.is_none()
             && (crate::solana_review::is_scope(&terms)
@@ -1413,6 +1498,13 @@ impl BrokerRpcService {
         // exact scope independently; recurring persona coverage is generic.
         let automatic_petal =
             matches!(terms.selector, ApprovalSelector::Petal { .. }) && !pump_review;
+        // A session's builder order is signed under a reusable grant, so its
+        // fee is bounded here from the L1 witness; an exact approval bounded
+        // it at preparation.
+        let exchange_witness = automatic_petal
+            && crate::message_review::hyperliquid::requires_use_witness(
+                request.petal_use_claim.as_ref(),
+            );
         let trusted_time_required = terms
             .session_budget
             .as_ref()
@@ -1441,8 +1533,12 @@ impl BrokerRpcService {
             monotonic_anchor_ns: clock.monotonic_anchor_ns,
             clock_boot_epoch: clock.boot_epoch.clone(),
         };
-        let review_only = automatic_petal && request.claim_assurance_evidence.is_some();
-        if automatic_petal && !declared_use && !review_only {
+        let review_only =
+            automatic_petal && (request.claim_assurance_evidence.is_some() || exchange_witness);
+        // Without a budget or a witness, the grant's own coverage is checked
+        // first, so an uncovered request is refused as such before a missing
+        // L1 witness is.
+        if automatic_petal && !declared_use && request.claim_assurance_evidence.is_none() {
             self.authority
                 .validate_automatic_petal_request(&generic_input)
                 .map_err(authority_error)?;
@@ -2618,6 +2714,10 @@ fn machine_request_requires_containment(request: &MachineBrokerRequest) -> bool 
     matches!(
         request,
         Request::SealedApprovalPrepare(_)
+            | Request::TravelerSave(_)
+            | Request::TravelerDelete(_)
+            | Request::CardAdd(_)
+            | Request::CardDelete(_)
             | Request::SealedApprovalRenew(_)
             | Request::SigningSign(_)
             | Request::SigningSignBatch(_)
@@ -2638,6 +2738,25 @@ fn machine_request_requires_containment(request: &MachineBrokerRequest) -> bool 
             | Request::CredentialRemovePrepare(_)
             | Request::RecoveryPrepare(_)
     )
+}
+
+#[test]
+fn card_mutations_require_containment() {
+    let operation_id = bloom_broker_api::OperationId::from_bytes([1; 32]);
+    let card_id = bloom_broker_api::Token::new("test-card").unwrap();
+    assert!(machine_request_requires_containment(
+        &MachineBrokerRequest::CardAdd(bloom_broker_api::CardAddRequest {
+            operation_id: operation_id.clone(),
+            card_id: card_id.clone(),
+            label: "Test".into(),
+        })
+    ));
+    assert!(machine_request_requires_containment(
+        &MachineBrokerRequest::CardDelete(bloom_broker_api::CardDeleteRequest {
+            operation_id,
+            card_id,
+        })
+    ));
 }
 
 fn validate_signer_readiness(broker: &Readiness, signer: &Readiness) -> Result<(), ProtocolError> {
@@ -2883,14 +3002,20 @@ fn jcs_digest(value: &impl serde::Serialize) -> Result<Digest32, ProtocolError> 
 }
 
 fn authority_error(error: AuthorityError) -> ProtocolError {
-    let error_kind = match &error {
-        AuthorityError::Journal(_) => "journal",
-        AuthorityError::Storage(_) | AuthorityError::UnsupportedStoreVersion(_) => "storage",
-        AuthorityError::Denied { .. } => "denied",
+    let (error_kind, denial_code, reason) = match &error {
+        AuthorityError::Journal(_) => ("journal", "", ""),
+        AuthorityError::Storage(_) | AuthorityError::UnsupportedStoreVersion(_) => {
+            ("storage", "", "")
+        }
+        AuthorityError::Denied { code, message } => ("denied", *code, message.as_str()),
     };
+    // Several denial codes reach the Machine as CLAIM_INVALID, so the code
+    // and its reason are logged here, where an operator can find them.
     tracing::warn!(
         event = "broker.authority_rejected",
         error_kind,
+        denial_code,
+        reason,
         "Broker authority rejected an operation"
     );
     match error {

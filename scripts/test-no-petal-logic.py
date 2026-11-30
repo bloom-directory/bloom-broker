@@ -18,8 +18,9 @@ BASELINE = ROOT / 'scripts/fixtures/source-guard-master.json'
 ALLOWLIST = ROOT / 'scripts/fixtures/source-guard-allowlist.json'
 # Frozen from reviewed master history. November merges add only lines present
 # verbatim in reviewed_merge_commits; previous_master_commit records the original
-# baseline. Changing this is a guard policy change, not an automatic update.
-BASELINE_SHA256 = '7083afcf897522448e854636953f7d01f362e1a02ccc29a8d72fd076da53753a'
+# baseline. reviewed_exceptions records maintainer-approved Petal logic (#131).
+# Changing this is a guard policy change, not an automatic update.
+BASELINE_SHA256 = 'f064358239d19bc6371da1f3b36612fc75e671e4db901b795aaf5634d00d5acc'
 WORDS = re.compile(r'polymarket|gasless|venice|hyperliquid|near-intents|pendle|privacy-pools|enso|relay|pumpfun', re.I)
 LITERALS = re.compile(r'r(#{0,32})".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'|//[^\n]*|/\*.*?\*/', re.S)
 

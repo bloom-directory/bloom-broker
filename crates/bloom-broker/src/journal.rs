@@ -1123,14 +1123,14 @@ impl BrokerJournal {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if let Some((id, old_reason)) = prior {
-            if id != budget_id.as_str() || old_reason != reason {
-                return Err(protocol(
-                    ProtocolErrorCode::OperationIdConflict,
-                    "stop operation identity changed",
-                )
-                .into());
-            }
+        if let Some((id, old_reason)) = prior
+            && (id != budget_id.as_str() || old_reason != reason)
+        {
+            return Err(protocol(
+                ProtocolErrorCode::OperationIdConflict,
+                "stop operation identity changed",
+            )
+            .into());
         }
         transaction.execute(
             "INSERT OR IGNORE INTO session_stops(operation_id,budget_id,reason) VALUES(?1,?2,?3)",
@@ -2548,8 +2548,9 @@ impl BrokerJournal {
     }
 
     /// Verify the already-locked journal target used during legacy migration.
-    /// Runtime mutations must obtain a verified guard through
-    /// `lock_for_mutation` instead.
+    /// Reuses the chain verification from `open` while no write has touched
+    /// the journal since; otherwise re-verifies the whole chain. Runtime
+    /// mutations must obtain a verified guard through `lock_for_mutation`.
     pub(crate) fn verify_migration_target(
         &self,
         connection: &Connection,
@@ -2557,7 +2558,7 @@ impl BrokerJournal {
         if self.audit_degraded() {
             return Err(audit_degraded());
         }
-        if let Err(error) = verify_audit_chain_connection(connection, self.audit_signer.as_ref()) {
+        if let Err(error) = self.cached_audit_head(connection) {
             self.latch_degradation(DegradationCause::journal("journal_verification_failed"));
             return Err(error);
         }

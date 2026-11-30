@@ -275,6 +275,32 @@ fn machine_requests() -> Vec<MachineBrokerRequest> {
             reason: "owner stopped".into(),
         }),
         MachineBrokerRequest::SystemHello(historical_hello()),
+        MachineBrokerRequest::CardList(Empty {}),
+        MachineBrokerRequest::TravelerList(Empty {}),
+        MachineBrokerRequest::TravelerSave(TravelerSaveRequest {
+            operation_id: operation(90),
+            traveler_id: token("wife"),
+            label: "Wife".into(),
+        }),
+        MachineBrokerRequest::TravelerDelete(TravelerDeleteRequest {
+            operation_id: operation(91),
+            traveler_id: token("wife"),
+        }),
+        MachineBrokerRequest::CardAdd(CardAddRequest {
+            operation_id: operation(1),
+            card_id: token("card-one"),
+            label: "Synthetic card".into(),
+        }),
+        MachineBrokerRequest::CardDelete(CardDeleteRequest {
+            operation_id: operation(2),
+            card_id: token("card-one"),
+        }),
+        MachineBrokerRequest::CardStatus(OperationRequest {
+            operation_id: operation(3),
+        }),
+        MachineBrokerRequest::CardCancel(OperationRequest {
+            operation_id: operation(4),
+        }),
         MachineBrokerRequest::BrokerReadiness(Empty {}),
         MachineBrokerRequest::BrokerCapabilities(Empty {}),
         MachineBrokerRequest::CeremonySurfaceStatus(Empty {}),
@@ -573,8 +599,44 @@ fn machine_responses() -> Vec<MachineBrokerResponse> {
         }),
         MachineBrokerResponse::CredentialReplacePrepare(custody_prepared.clone()),
         MachineBrokerResponse::CredentialRemovePrepare(custody_prepared.clone()),
+        MachineBrokerResponse::TravelerList(vec![TravelerPublic {
+            traveler_id: token("wife"),
+            label: "Wife".into(),
+            fields: vec![TravelerField::GivenName, TravelerField::FamilyName],
+        }]),
+        MachineBrokerResponse::TravelerSave(custody_prepared.clone()),
+        MachineBrokerResponse::TravelerDelete(custody_prepared.clone()),
+        MachineBrokerResponse::CardList(vec![CardPublic {
+            card_id: token("card-one"),
+            label: "Synthetic card".into(),
+            brand: "Card".into(),
+            last4: "4242".into(),
+        }]),
+        MachineBrokerResponse::CardAdd({
+            let mut p = custody_prepared.clone();
+            p.ceremony_kind = CeremonyKind::CardAdd;
+            p
+        }),
+        MachineBrokerResponse::CardDelete({
+            let mut p = custody_prepared.clone();
+            p.ceremony_kind = CeremonyKind::CardDelete;
+            p
+        }),
+        MachineBrokerResponse::CardStatus(CardOperationStatus {
+            operation_id: operation(3),
+            state: CardOperationState::Prepared,
+        }),
+        MachineBrokerResponse::CardCancel(CardOperationStatus {
+            operation_id: operation(4),
+            state: CardOperationState::Cancelled,
+        }),
         MachineBrokerResponse::RecoveryPrepare(custody_prepared),
         MachineBrokerResponse::CeremonyStatus(ceremony_status()),
+        MachineBrokerResponse::CeremonyStatus({
+            let mut s = ceremony_status();
+            s.ceremony_kind = CeremonyKind::CardCheckout;
+            s
+        }),
         MachineBrokerResponse::CeremonyCancel(ceremony_status()),
         MachineBrokerResponse::CustodyResult(custody_result()),
     ]
@@ -598,18 +660,18 @@ fn every_machine_broker_variant_matches_frozen_v1_frames() {
     // The generic session release's 1.10 fixture includes token allowances and scope stop.
     // Existing optional session fields are omitted from these baseline frames.
     // The signing fixture combines the remote-ceremony methods and
-    // surface selection with native and Safe review fields. Empty review
-    // vectors remain omitted from pre-existing approval request frames.
-    assert_eq!(MachineBrokerMethod::ALL.len(), 46);
+    // surface selection with native and Safe review fields, cards and private
+    // travelers. Empty review vectors remain omitted from pre-existing frames.
+    assert_eq!(MachineBrokerMethod::ALL.len(), 54);
     assert_wire_digest(
         "machine requests",
         machine_requests(),
-        "15e1760f60f13ebe007d3d329f2247cf25ab0da9698c9acdaf864501dba5ff51",
+        "b94da5ff3c899179f27e7f2c316c8140382e283cb8d8ab1b5dc5b3d76a9c09a0",
     );
     assert_wire_digest(
         "machine responses",
         machine_responses(),
-        "683efeec9c8ccd03a3e03575438ce378f5ebfec930c5579db1055f40992468e6",
+        "3797ee68ca1332e0c8d21b0b7e4de92c42958d65508ea63d5a1cfe5069fca028",
     );
 }
 
