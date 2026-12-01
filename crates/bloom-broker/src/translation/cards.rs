@@ -1,28 +1,52 @@
-//! Public card and traveler projections across the nominal API boundary.
+//! Public card and record projections across the nominal API boundary.
 use bloom_broker_api as north;
 use bloom_signer_api as south;
 
-pub(crate) fn traveler(value: south::TravelerPublic) -> north::TravelerPublic {
-    north::TravelerPublic {
-        traveler_id: value.traveler_id,
+pub(crate) fn record(value: south::RecordPublic) -> north::RecordPublic {
+    north::RecordPublic {
+        record_id: value.record_id,
+        kind: kind(value.kind),
         label: value.label,
+        origin: value.origin,
         fields: value.fields.into_iter().map(field).collect(),
     }
 }
 
-fn field(value: south::TravelerField) -> north::TravelerField {
+pub(crate) fn kind(value: south::RecordKind) -> north::RecordKind {
     match value {
-        south::TravelerField::GivenName => north::TravelerField::GivenName,
-        south::TravelerField::FamilyName => north::TravelerField::FamilyName,
-        south::TravelerField::BornOn => north::TravelerField::BornOn,
-        south::TravelerField::Gender => north::TravelerField::Gender,
-        south::TravelerField::Nationality => north::TravelerField::Nationality,
-        south::TravelerField::Email => north::TravelerField::Email,
-        south::TravelerField::Phone => north::TravelerField::Phone,
-        south::TravelerField::DocumentKind => north::TravelerField::DocumentKind,
-        south::TravelerField::DocumentNumber => north::TravelerField::DocumentNumber,
-        south::TravelerField::DocumentCountry => north::TravelerField::DocumentCountry,
-        south::TravelerField::DocumentExpiry => north::TravelerField::DocumentExpiry,
+        south::RecordKind::Person => north::RecordKind::Person,
+        south::RecordKind::Login => north::RecordKind::Login,
+    }
+}
+
+pub(crate) fn kind_to_signer(value: north::RecordKind) -> south::RecordKind {
+    match value {
+        north::RecordKind::Person => south::RecordKind::Person,
+        north::RecordKind::Login => south::RecordKind::Login,
+    }
+}
+
+fn field(value: south::RecordField) -> north::RecordField {
+    match value {
+        south::RecordField::GivenName => north::RecordField::GivenName,
+        south::RecordField::FamilyName => north::RecordField::FamilyName,
+        south::RecordField::BornOn => north::RecordField::BornOn,
+        south::RecordField::Gender => north::RecordField::Gender,
+        south::RecordField::Nationality => north::RecordField::Nationality,
+        south::RecordField::Email => north::RecordField::Email,
+        south::RecordField::Phone => north::RecordField::Phone,
+        south::RecordField::DocumentKind => north::RecordField::DocumentKind,
+        south::RecordField::DocumentNumber => north::RecordField::DocumentNumber,
+        south::RecordField::DocumentCountry => north::RecordField::DocumentCountry,
+        south::RecordField::DocumentExpiry => north::RecordField::DocumentExpiry,
+        south::RecordField::AddressLine1 => north::RecordField::AddressLine1,
+        south::RecordField::AddressLine2 => north::RecordField::AddressLine2,
+        south::RecordField::City => north::RecordField::City,
+        south::RecordField::Region => north::RecordField::Region,
+        south::RecordField::PostalCode => north::RecordField::PostalCode,
+        south::RecordField::Country => north::RecordField::Country,
+        south::RecordField::Username => north::RecordField::Username,
+        south::RecordField::Password => north::RecordField::Password,
     }
 }
 
@@ -56,26 +80,36 @@ mod tests {
 
     #[test]
     fn projections_preserve_every_wire_field() {
-        let traveler = south::TravelerPublic {
-            traveler_id: south::Token::new("test").unwrap(),
+        let record = south::RecordPublic {
+            record_id: south::Token::new("test").unwrap(),
+            kind: south::RecordKind::Login,
             label: "Test".into(),
+            origin: Some("https://shop.example".into()),
             fields: vec![
-                south::TravelerField::GivenName,
-                south::TravelerField::FamilyName,
-                south::TravelerField::BornOn,
-                south::TravelerField::Gender,
-                south::TravelerField::Nationality,
-                south::TravelerField::Email,
-                south::TravelerField::Phone,
-                south::TravelerField::DocumentKind,
-                south::TravelerField::DocumentNumber,
-                south::TravelerField::DocumentCountry,
-                south::TravelerField::DocumentExpiry,
+                south::RecordField::GivenName,
+                south::RecordField::FamilyName,
+                south::RecordField::BornOn,
+                south::RecordField::Gender,
+                south::RecordField::Nationality,
+                south::RecordField::Email,
+                south::RecordField::Phone,
+                south::RecordField::DocumentKind,
+                south::RecordField::DocumentNumber,
+                south::RecordField::DocumentCountry,
+                south::RecordField::DocumentExpiry,
+                south::RecordField::AddressLine1,
+                south::RecordField::AddressLine2,
+                south::RecordField::City,
+                south::RecordField::Region,
+                south::RecordField::PostalCode,
+                south::RecordField::Country,
+                south::RecordField::Username,
+                south::RecordField::Password,
             ],
         };
         assert_eq!(
-            serde_json::to_value(super::traveler(traveler.clone())).unwrap(),
-            serde_json::to_value(traveler).unwrap()
+            serde_json::to_value(super::record(record.clone())).unwrap(),
+            serde_json::to_value(record).unwrap()
         );
         let card = south::CardPublic {
             card_id: south::Token::new("test").unwrap(),

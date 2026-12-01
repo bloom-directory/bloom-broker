@@ -269,15 +269,24 @@ fn machine_requests() -> Vec<MachineBrokerRequest> {
     vec![
         MachineBrokerRequest::SystemHello(hello()),
         MachineBrokerRequest::CardList(Empty {}),
-        MachineBrokerRequest::TravelerList(Empty {}),
-        MachineBrokerRequest::TravelerSave(TravelerSaveRequest {
+        MachineBrokerRequest::RecordList(Empty {}),
+        MachineBrokerRequest::RecordSave(RecordSaveRequest {
             operation_id: operation(90),
-            traveler_id: token("wife"),
+            record_id: token("wife"),
+            kind: RecordKind::Person,
             label: "Wife".into(),
+            origin: None,
         }),
-        MachineBrokerRequest::TravelerDelete(TravelerDeleteRequest {
+        MachineBrokerRequest::RecordSave(RecordSaveRequest {
+            operation_id: operation(92),
+            record_id: token("shop-login"),
+            kind: RecordKind::Login,
+            label: "Shop".into(),
+            origin: Some("https://shop.example".into()),
+        }),
+        MachineBrokerRequest::RecordDelete(RecordDeleteRequest {
             operation_id: operation(91),
-            traveler_id: token("wife"),
+            record_id: token("wife"),
         }),
         MachineBrokerRequest::CardAdd(CardAddRequest {
             operation_id: operation(1),
@@ -586,13 +595,15 @@ fn machine_responses() -> Vec<MachineBrokerResponse> {
         }),
         MachineBrokerResponse::CredentialReplacePrepare(custody_prepared.clone()),
         MachineBrokerResponse::CredentialRemovePrepare(custody_prepared.clone()),
-        MachineBrokerResponse::TravelerList(vec![TravelerPublic {
-            traveler_id: token("wife"),
+        MachineBrokerResponse::RecordList(vec![RecordPublic {
+            record_id: token("wife"),
+            kind: RecordKind::Person,
             label: "Wife".into(),
-            fields: vec![TravelerField::GivenName, TravelerField::FamilyName],
+            origin: None,
+            fields: vec![RecordField::GivenName, RecordField::AddressLine1],
         }]),
-        MachineBrokerResponse::TravelerSave(custody_prepared.clone()),
-        MachineBrokerResponse::TravelerDelete(custody_prepared.clone()),
+        MachineBrokerResponse::RecordSave(custody_prepared.clone()),
+        MachineBrokerResponse::RecordDelete(custody_prepared.clone()),
         MachineBrokerResponse::CardList(vec![CardPublic {
             card_id: token("card-one"),
             label: "Synthetic card".into(),
@@ -646,17 +657,17 @@ where
 fn every_machine_broker_variant_matches_frozen_v1_frames() {
     // The unreleased 1.8 fixture combines the remote-ceremony methods and
     // surface selection with native and Safe review fields, cards and private
-    // travelers. Empty review vectors remain omitted from pre-existing frames.
+    // records. Empty review vectors remain omitted from pre-existing frames.
     assert_eq!(MachineBrokerMethod::ALL.len(), 53);
     assert_wire_digest(
         "machine requests",
         machine_requests(),
-        "4b5a2875560d09b08c808e2a401748df8e5aaf9fbbc4e09f51bbe4768df8326f",
+        "c5963820a37fcac46fca5d238082e41bb1cc50c570959a63321d549043c073d6",
     );
     assert_wire_digest(
         "machine responses",
         machine_responses(),
-        "04ae64aff58bdc186cc97c92ed82de8414cec4ce06c46a4e6905d305024bd6ba",
+        "44cae3b0470aaffd835b22d0c63d489336cae2f886ba7bede2fbc3b0684a9cc1",
     );
 }
 

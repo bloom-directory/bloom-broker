@@ -6,14 +6,24 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct TravelerPublic {
-    pub traveler_id: Token,
+pub struct RecordPublic {
+    pub record_id: Token,
+    pub kind: RecordKind,
     pub label: String,
-    pub fields: Vec<TravelerField>,
+    /// The only site a login is ever released to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    pub fields: Vec<RecordField>,
 }
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TravelerField {
+pub enum RecordKind {
+    Person,
+    Login,
+}
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordField {
     GivenName,
     FamilyName,
     BornOn,
@@ -25,19 +35,31 @@ pub enum TravelerField {
     DocumentNumber,
     DocumentCountry,
     DocumentExpiry,
+    AddressLine1,
+    AddressLine2,
+    City,
+    Region,
+    PostalCode,
+    Country,
+    Username,
+    Password,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct TravelerSaveRequest {
+pub struct RecordSaveRequest {
     pub operation_id: OperationId,
-    pub traveler_id: Token,
+    pub record_id: Token,
+    pub kind: RecordKind,
     pub label: String,
+    /// Required for a login; absent for a person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct TravelerDeleteRequest {
+pub struct RecordDeleteRequest {
     pub operation_id: OperationId,
-    pub traveler_id: Token,
+    pub record_id: Token,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
