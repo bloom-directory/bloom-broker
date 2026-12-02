@@ -16,6 +16,7 @@ pub(crate) fn kind(value: south::RecordKind) -> north::RecordKind {
     match value {
         south::RecordKind::Person => north::RecordKind::Person,
         south::RecordKind::Login => north::RecordKind::Login,
+        south::RecordKind::Item => north::RecordKind::Item,
     }
 }
 
@@ -23,6 +24,7 @@ pub(crate) fn kind_to_signer(value: north::RecordKind) -> south::RecordKind {
     match value {
         north::RecordKind::Person => south::RecordKind::Person,
         north::RecordKind::Login => south::RecordKind::Login,
+        north::RecordKind::Item => south::RecordKind::Item,
     }
 }
 
@@ -47,6 +49,7 @@ fn field(value: south::RecordField) -> north::RecordField {
         south::RecordField::Country => north::RecordField::Country,
         south::RecordField::Username => north::RecordField::Username,
         south::RecordField::Password => north::RecordField::Password,
+        south::RecordField::Value => north::RecordField::Value,
     }
 }
 

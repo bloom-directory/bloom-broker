@@ -20,6 +20,8 @@ pub struct RecordPublic {
 pub enum RecordKind {
     Person,
     Login,
+    /// One named value, such as a tax ID. The agent never reads it.
+    Item,
 }
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -43,6 +45,7 @@ pub enum RecordField {
     Country,
     Username,
     Password,
+    Value,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
