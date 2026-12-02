@@ -17,8 +17,8 @@ license = "MIT"
 
 [workspace.dependencies]
 bloom-rpc-wire = { git = "https://github.com/bloom-directory/bloom-service-runtime.git", rev = "49fbea461b9a58889b8b08be0c0c851f31fdafd2" }
-bloom-signer-api = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "b3b97e5c111aea6b6a641b501c2adeb69a40dcc8" }
-bloom-signer-vectors = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "b3b97e5c111aea6b6a641b501c2adeb69a40dcc8" }
+bloom-signer-api = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "d873bf7667e1a2ed12cd9597aedaea2fe0705462" }
+bloom-signer-vectors = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "d873bf7667e1a2ed12cd9597aedaea2fe0705462" }
 bloom-solana-verify = { path = "crates/bloom-solana-verify" }
 bloom-solana-clear-signing = { path = "crates/bloom-solana-clear-signing" }
 bloom-relay-client = { git = "https://github.com/bloom-directory/bloom-relay.git", rev = "8464a60bad159d1336e3c2df303d4a5f7114eec2" }

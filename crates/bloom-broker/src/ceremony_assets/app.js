@@ -14,6 +14,7 @@ const cardFields = document.getElementById("card-fields");
 const recordFields = document.getElementById("record-fields");
 const recordPerson = document.getElementById("record-person");
 const recordLogin = document.getElementById("record-login");
+const recordItem = document.getElementById("record-item");
 const cardCvcFields = document.getElementById("card-cvc-fields");
 const formError = document.getElementById("form-error");
 const panelTitle = document.getElementById("panel-title");
@@ -1461,19 +1462,23 @@ function renderCardReview(session) {
   const effect = manifest.card_effect;
   if (["save_record", "delete_record", "fill_record"].includes(effect.kind)) {
     const saving = effect.kind === "save_record", filling = effect.kind === "fill_record";
-    const login = (saving ? effect.record_kind : manifest.record?.kind) === "login";
+    const recordKind = saving ? effect.record_kind : manifest.record?.kind;
+    const login = recordKind === "login", item = recordKind === "item";
+    const hidesNumber = filling && effect.scope.fields.includes("document_number");
     const signIn = filling && login, visible = filling && effect.agent_visible;
     const [title, lede, button] = saving && login ? ["Save a login", "Enter the username and password once, privately. Agents see the label and the website, never the password.", "Save with passkey"]
       : saving ? ["Save your details", "Enter details once, privately. Agents can see the label and which fields are saved, but not their values.", "Save with passkey"]
+      : saving && item ? ["Save an item", "Enter the value once, privately. Agents see the label, never the value.", "Save with passkey"]
+      : filling && item ? ["Fill a saved item", `Bloom types this saved item on ${effect.scope.origin}. The agent does not see it. This does not authorize payment.`, "Fill with passkey"]
       : signIn ? ["Sign in", `Bloom types your password on ${effect.scope.origin} and signs in. The agent never sees the password. The agent then acts in your account there, and can read the username.`, "Sign in with passkey"]
-      : visible ? ["Fill your details", "Bloom fills these saved details on this website. After this, the agent can read these details on the page. This does not authorize payment.", "Fill with passkey"]
+      : visible ? ["Fill your details", "Bloom fills these saved details on this website. After this, the agent can read these details on the page" + (hidesNumber ? ", except the document number, which Bloom hides from it" : "") + ". This does not authorize payment.", "Fill with passkey"]
       : filling ? ["Autofill details", "Share only these saved fields with this website. This does not authorize payment.", "Autofill with passkey"]
       : ["Delete saved details", "Remove these saved details from Bloom. Existing bookings and accounts are unaffected.", "Delete with passkey"];
     document.getElementById("page-title").textContent = title;
     document.getElementById("page-lede").textContent = lede;
     approve.textContent = button;
     const facts = el("dl", {class:"facts"});
-    facts.append(el("dt",{},login ? "Login" : "Details"),el("dd",{},saving ? effect.label : (manifest.record?.label || effect.record_id)));
+    facts.append(el("dt",{},login ? "Login" : item ? "Item" : "Details"),el("dd",{},saving ? effect.label : (manifest.record?.label || effect.record_id)));
     const nodes = [facts];
     if (saving && login) {
       // The agent proposes the site, so the person must read it.
@@ -2463,7 +2468,7 @@ function cardFieldsInput(session) {
   const effect = session.review_manifest.card_effect;
   if (effect.kind === "save_record") {
     const record = {};
-    const block = effect.record_kind === "login" ? recordLogin : recordPerson;
+    const block = effect.record_kind === "login" ? recordLogin : effect.record_kind === "item" ? recordItem : recordPerson;
     for (const field of block.querySelectorAll("input,select")) {
       if (!field.checkValidity()) { field.reportValidity(); throw new CardFieldError("Check the details."); }
       const key = field.id.slice("record-".length);
@@ -4432,7 +4437,8 @@ async function loadCeremony() {
   const recordEffect = session.review_manifest?.card_effect;
   recordFields.hidden = recordEffect?.kind !== "save_record";
   recordLogin.hidden = recordEffect?.record_kind !== "login";
-  recordPerson.hidden = !recordLogin.hidden;
+  recordItem.hidden = recordEffect?.record_kind !== "item";
+  recordPerson.hidden = !recordLogin.hidden || !recordItem.hidden;
   cardCvcFields.hidden = session.review_manifest?.card_effect?.kind !== "checkout";
   renderReview(session);
   recoveryFields.hidden = session.ceremony_kind !== "wallet_recovery";
@@ -4741,7 +4747,7 @@ async function finishBrowserResult(session, result) {
     clearInterval(expiryTimer);
     if (effect.kind === "save_record") statusNode.textContent = "Saved privately. You can close this page.";
     if (effect.kind === "delete_record") statusNode.textContent = "Deleted. You can close this page.";
-    if (effect.kind === "fill_record") statusNode.textContent = session.review_manifest.record?.kind === "login" ? "Approved. Bloom is signing in. The agent never sees the password." : effect.agent_visible ? "Approved. Bloom is filling these fields; the agent continues on the page. No payment was approved." : "Approved. Bloom is filling these fields privately. No payment was approved.";
+    if (effect.kind === "fill_record") statusNode.textContent = session.review_manifest.record?.kind === "login" ? "Approved. Bloom is signing in. The agent never sees the password." : session.review_manifest.record?.kind === "item" ? "Approved. Bloom is typing this item. The agent does not see it. No payment was approved." : effect.agent_visible ? "Approved. Bloom is filling these fields; the agent continues on the page. No payment was approved." : "Approved. Bloom is filling these fields privately. No payment was approved.";
     cardFields.hidden = true;
     recordFields.hidden = true;
     cardCvcFields.hidden = true;
