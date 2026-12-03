@@ -1469,9 +1469,9 @@ function renderCardReview(session) {
     const [title, lede, button] = saving && login ? ["Save a login", "Enter the username and password once, privately. Agents see the label and the website, never the password.", "Save with passkey"]
       : saving && item ? ["Save an item", "Enter the value once, privately. Agents see the label, never the value.", "Save with passkey"]
       : saving ? ["Save your details", "Enter details once, privately. Agents can see the label and which fields are saved, but not their values.", "Save with passkey"]
-      : filling && item ? ["Fill a saved item", `Bloom types this saved item on ${effect.scope.origin}. The agent does not see it.` + (visible ? " For 30 minutes Bloom may type it into later forms on this website without asking again." : "") + " This does not authorize payment.", "Fill with passkey"]
+      : filling && item ? ["Fill a saved item", `Bloom types this saved item on ${effect.scope.origin}. The agent does not see it.` + (visible ? " For 30 minutes Bloom may type it into later forms on this website without asking again; a form inside a payment frame not named here asks once more." : "") + " This does not authorize payment.", "Fill with passkey"]
       : signIn ? ["Sign in", `Bloom types your password on ${effect.scope.origin} and signs in. The agent never sees the password. The agent then acts in your account there, and can read the username.`, "Sign in with passkey"]
-      : visible ? ["Fill your details", "Bloom fills these saved details on this website. After this, the agent can read these details on the page" + (hidesNumber ? ", except the document number, which Bloom hides from it" : "") + ". For 30 minutes Bloom also fills them into later forms on this website without asking again. This does not authorize payment.", "Fill with passkey"]
+      : visible ? ["Fill your details", "Bloom fills these saved details on this website. After this, the agent can read these details on the page" + (hidesNumber ? ", except the document number, which Bloom hides from it" : "") + ". For 30 minutes Bloom also fills them into later forms on this website without asking again; a form inside a payment frame not named here asks once more. This does not authorize payment.", "Fill with passkey"]
       : filling ? ["Autofill details", "Share only these saved fields with this website. This does not authorize payment.", "Autofill with passkey"]
       : ["Delete saved details", "Remove these saved details from Bloom. Existing bookings and accounts are unaffected.", "Delete with passkey"];
     document.getElementById("page-title").textContent = title;
@@ -2536,8 +2536,16 @@ function cardFieldsInput(session) {
         if (!code) {picked.focus();throw new CardFieldError("Choose the country of the phone number, or start the number with +.");}
         value = `+${CALLING_CODES.find(entry => entry[0] === code)[1]} ${value}`;
       }
+      // Signer refuses these after the passkey; say so before it.
+      if (key === "phone" && value.length > 48) {field.focus();throw new CardFieldError("The phone number is too long.");}
+      if (key === "value" && (value.match(/[\p{L}\p{N}]/gu) || []).length < 6) {field.focus();throw new CardFieldError("Enter 6 letters or digits, or more.");}
       if (value) record[key] = value;
     }
+    const needs = (key, other, message) => {
+      if (record[key] && !record[other]) {document.getElementById(`record-${other}`).focus();throw new CardFieldError(message);}
+    };
+    needs("address_line2", "address_line1", "Enter the street and number, or clear the flat, floor or unit.");
+    needs("document_number", "document_kind", "Choose the document type, or clear the document number.");
     return {record};
   }
   const ids = session.review_manifest.card_effect.kind === "add" ? ["card-number", "card-expiry", "card-name"]

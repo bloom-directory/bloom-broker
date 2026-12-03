@@ -655,19 +655,19 @@ where
 
 #[test]
 fn every_machine_broker_variant_matches_frozen_v1_frames() {
-    // The unreleased 1.8 fixture combines the remote-ceremony methods and
+    // The 1.9 fixture combines the remote-ceremony methods and
     // surface selection with native and Safe review fields, cards and private
     // records. Empty review vectors remain omitted from pre-existing frames.
     assert_eq!(MachineBrokerMethod::ALL.len(), 53);
     assert_wire_digest(
         "machine requests",
         machine_requests(),
-        "c5963820a37fcac46fca5d238082e41bb1cc50c570959a63321d549043c073d6",
+        "ea1a4073cc65a50f2a04fb9f908e5594d1a10995d4041c462c237165af3d9a76",
     );
     assert_wire_digest(
         "machine responses",
         machine_responses(),
-        "44cae3b0470aaffd835b22d0c63d489336cae2f886ba7bede2fbc3b0684a9cc1",
+        "54137ff0bfb9d959c156594ec50988d5dcd3a210a7f1774f8b4c1e719f965941",
     );
 }
 
