@@ -50,27 +50,29 @@
         <fieldset id="record-fields" hidden>
           <legend>Details to save</legend>
           <p>Saved encrypted in Signer. Agents see the label and which fields are saved, not their values.</p>
+          <datalist id="countries"></datalist><datalist id="phone-countries"></datalist>
           <div id="record-person">
             <label>First and middle names as on ID<input id="record-given_name" autocomplete="off" maxlength="128" required></label>
             <label>Last name as on ID<input id="record-family_name" autocomplete="off" maxlength="128" required></label>
             <label>Email<input id="record-email" type="email" autocomplete="off" maxlength="320"></label>
-            <label>Phone including country code<input id="record-phone" type="tel" autocomplete="off" maxlength="48" placeholder="+1 …"></label>
+            <label>Phone country<input id="phone-country" list="phone-countries" autocomplete="off" placeholder="Type a country"></label>
+            <label>Phone number<input id="record-phone" type="tel" autocomplete="off" maxlength="48"></label>
             <details><summary>Address (optional)</summary>
               <label>Street and number<input id="record-address_line1" autocomplete="off" maxlength="320"></label>
               <label>Flat, floor or unit<input id="record-address_line2" autocomplete="off" maxlength="320"></label>
               <label>City<input id="record-city" autocomplete="off" maxlength="320"></label>
               <label>State or province<input id="record-region" autocomplete="off" maxlength="320"></label>
               <label>Postal code<input id="record-postal_code" autocomplete="off" maxlength="320"></label>
-              <label>Country (country code)<input id="record-country" autocomplete="off" maxlength="2" pattern="[A-Za-z]{2}" placeholder="AR"></label>
+              <label>Country<input id="record-country" list="countries" autocomplete="off" placeholder="Type a country"></label>
             </details>
             <details><summary>Travel details (optional)</summary>
-              <label>Birth date<input id="record-born_on" type="date" autocomplete="off" min="1900-01-01"></label>
+              <div class="date-parts" data-date="record-born_on" data-label="Birth date"></div><input id="record-born_on" type="hidden">
               <label>Gender<select id="record-gender"><option value="">Do not save</option><option value="female">Female</option><option value="male">Male</option><option value="unspecified">Unspecified</option></select></label>
-              <label>Nationality (country code)<input id="record-nationality" autocomplete="off" maxlength="2" pattern="[A-Za-z]{2}" placeholder="CA"></label>
+              <label>Nationality<input id="record-nationality" list="countries" autocomplete="off" placeholder="Type a country"></label>
               <label>Document type<select id="record-document_kind"><option value="">Do not save</option><option value="passport">Passport</option><option value="national_id">National ID</option></select></label>
               <label>Document number<input id="record-document_number" autocomplete="off" maxlength="64"></label>
-              <label>Issuing country (country code)<input id="record-document_country" autocomplete="off" maxlength="2" pattern="[A-Za-z]{2}" placeholder="CA"></label>
-              <label>Expiry<input id="record-document_expiry" type="date" autocomplete="off"></label>
+              <label>Issuing country<input id="record-document_country" list="countries" autocomplete="off" placeholder="Type a country"></label>
+              <div class="date-parts" data-date="record-document_expiry" data-label="Document expiry"></div><input id="record-document_expiry" type="hidden">
             </details>
           </div>
           <div id="record-login">
