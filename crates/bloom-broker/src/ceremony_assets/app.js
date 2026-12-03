@@ -1467,8 +1467,8 @@ function renderCardReview(session) {
     const hidesNumber = filling && effect.scope.fields.includes("document_number");
     const signIn = filling && login, visible = filling && effect.agent_visible;
     const [title, lede, button] = saving && login ? ["Save a login", "Enter the username and password once, privately. Agents see the label and the website, never the password.", "Save with passkey"]
-      : saving ? ["Save your details", "Enter details once, privately. Agents can see the label and which fields are saved, but not their values.", "Save with passkey"]
       : saving && item ? ["Save an item", "Enter the value once, privately. Agents see the label, never the value.", "Save with passkey"]
+      : saving ? ["Save your details", "Enter details once, privately. Agents can see the label and which fields are saved, but not their values.", "Save with passkey"]
       : filling && item ? ["Fill a saved item", `Bloom types this saved item on ${effect.scope.origin}. The agent does not see it. This does not authorize payment.`, "Fill with passkey"]
       : signIn ? ["Sign in", `Bloom types your password on ${effect.scope.origin} and signs in. The agent never sees the password. The agent then acts in your account there, and can read the username.`, "Sign in with passkey"]
       : visible ? ["Fill your details", "Bloom fills these saved details on this website. After this, the agent can read these details on the page" + (hidesNumber ? ", except the document number, which Bloom hides from it" : "") + ". This does not authorize payment.", "Fill with passkey"]
@@ -4501,6 +4501,10 @@ async function loadCeremony() {
   recordLogin.hidden = recordEffect?.record_kind !== "login";
   recordItem.hidden = recordEffect?.record_kind !== "item";
   recordPerson.hidden = !recordLogin.hidden || !recordItem.hidden;
+  document.getElementById("record-legend").textContent = recordItem.hidden ? "Details to save" : "Item to save";
+  document.getElementById("record-replace-note").textContent = recordItem.hidden
+    ? "Saving again under this label replaces the details. Blank optional fields are forgotten."
+    : "Saving again under this label replaces the value.";
   cardCvcFields.hidden = session.review_manifest?.card_effect?.kind !== "checkout";
   renderReview(session);
   recoveryFields.hidden = session.ceremony_kind !== "wallet_recovery";
