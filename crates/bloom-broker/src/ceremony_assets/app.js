@@ -4316,10 +4316,12 @@ async function loadCeremony() {
     renderPreview(name);
     return;
   }
-  await cryptoSelfTest();
-  await purgeExpiredBrowserState();
+  const cryptoReady = cryptoSelfTest();
+  cryptoReady.catch(() => {});
+  const browserStatePurged = (async () => { await purgeExpiredBrowserState(); })();
   let sessionPath = "/api/session";
   let session;
+  let sessionState = "";
   if (remoteCeremony) {
     let exchanged;
     if (token) {
@@ -4335,6 +4337,7 @@ async function loadCeremony() {
       // Only a fresh, authenticated exchange supplies this projection. Never
       // reuse a stored projection on reload; it may describe a completed flow.
       session = exchanged.session;
+      sessionState = "awaiting_user";
       exchanged.expires_at = Date.now() + 25 * 60 * 1000;
     } else {
       try { exchanged = JSON.parse(browserSessionStorage()?.getItem("bloom.ceremony.remote-session.v1") || "null"); }
@@ -4363,6 +4366,7 @@ async function loadCeremony() {
   if (!session) {
     const response = await fetch(sessionPath, {headers: authHeaders, credentials: "same-origin"});
     if (!response.ok) throw new Error("Ceremony is unavailable");
+    sessionState = response.headers.get("x-bloom-session-state") || "";
     session = await response.json();
   }
   if (ceremonyId && ceremonyId !== session.ceremony_id) {
@@ -4370,23 +4374,30 @@ async function loadCeremony() {
   }
   ceremonyId = session.ceremony_id;
   if (!/^[0-9a-f]{64}$/.test(ceremonyId)) throw new Error("Invalid ceremony identity");
-  const priorResult = await fetch(`/api/session/${ceremonyId}/result`, {
-    headers: authHeaders, credentials: "same-origin", cache: "no-store"
-  });
-  if (priorResult.ok) {
-    const result = await priorResult.json();
-    if (result.encrypted_browser_result) outputRecipient = await outputRecipientFor(session, true);
-    return finishBrowserResult(session, result);
+  if (sessionState !== "awaiting_user") {
+    const priorResult = await fetch(`/api/session/${ceremonyId}/result`, {
+      headers: authHeaders, credentials: "same-origin", cache: "no-store"
+    });
+    if (priorResult.ok) {
+      await cryptoReady;
+      await browserStatePurged;
+      const result = await priorResult.json();
+      if (result.encrypted_browser_result) outputRecipient = await outputRecipientFor(session, true);
+      return finishBrowserResult(session, result);
+    }
+    if (opensWallet(session.ceremony_kind) && await showCreatedWallet(session)) {
+      approvalTerminal = true;
+      approve.hidden = true;
+      cancel.hidden = true;
+      statusNode.textContent = "Created.";
+      return;
+    }
+    if (priorResult.status !== 409) throw new Error("Ceremony is unavailable");
   }
-  if (opensWallet(session.ceremony_kind) && await showCreatedWallet(session)) {
-    approvalTerminal = true;
-    approve.hidden = true;
-    cancel.hidden = true;
-    statusNode.textContent = "Created.";
-    return;
+  if (session.cross_surface) {
+    await cryptoReady;
+    return loadCrossSurface(session);
   }
-  if (priorResult.status !== 409) throw new Error("Ceremony is unavailable");
-  if (session.cross_surface) return loadCrossSurface(session);
   const legacyPasskeyImport = session.ceremony_kind === "wallet_import" &&
     session.signer_contribution?.expected_input_class === "legacy_passkey_v1_prf";
   const bip39Import = session.ceremony_kind === "wallet_import" &&
@@ -4402,11 +4413,14 @@ async function loadCeremony() {
   ].includes(
     session.ceremony_kind
   ) && !scopedPetalKey) {
+    await cryptoReady;
+    await browserStatePurged;
     outputRecipient = await outputRecipientFor(session);
     session = await mutate(`/api/session/${ceremonyId}/output-key`, {
       recipient_key: encodeUrl(outputRecipient.publicKey)
     });
   }
+  await cryptoReady;
   statusNode.textContent = "";
   // Rendering applies the deadline and must have the final say on whether
   // approval is enabled, including a page first opened after its deadline.

@@ -4265,7 +4265,13 @@ async fn read_session(
     let Some(session) = sessions.get(&ceremony_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    Json(&session.projection).into_response()
+    let mut response = Json(&session.projection).into_response();
+    if let Ok(state) = header::HeaderValue::from_str(ceremony_state_name(session.state)) {
+        response
+            .headers_mut()
+            .insert("x-bloom-session-state", state);
+    }
+    response
 }
 
 async fn read_session_by_token(
@@ -4280,7 +4286,13 @@ async fn read_session_by_token(
     let Some(session) = sessions.get(&ceremony_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    Json(&session.projection).into_response()
+    let mut response = Json(&session.projection).into_response();
+    if let Ok(state) = header::HeaderValue::from_str(ceremony_state_name(session.state)) {
+        response
+            .headers_mut()
+            .insert("x-bloom-session-state", state);
+    }
+    response
 }
 
 async fn read_order_preview(
