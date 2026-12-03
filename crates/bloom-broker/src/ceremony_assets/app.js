@@ -2464,17 +2464,76 @@ function setupCardFields() {
   }
 }
 
+// ISO 3166 country code and its ITU calling code. People know their country,
+// not its code: the form shows flag and name and stores the code.
+const CALLING_CODES = "AD376 AE971 AF93 AG1 AI1 AL355 AM374 AO244 AR54 AS1 AT43 AU61 AW297 AX358 AZ994 BA387 BB1 BD880 BE32 BF226 BG359 BH973 BI257 BJ229 BL590 BM1 BN673 BO591 BQ599 BR55 BS1 BT975 BW267 BY375 BZ501 CA1 CC61 CD243 CF236 CG242 CH41 CI225 CK682 CL56 CM237 CN86 CO57 CR506 CU53 CV238 CW599 CX61 CY357 CZ420 DE49 DJ253 DK45 DM1 DO1 DZ213 EC593 EE372 EG20 EH212 ER291 ES34 ET251 FI358 FJ679 FK500 FM691 FO298 FR33 GA241 GB44 GD1 GE995 GF594 GG44 GH233 GI350 GL299 GM220 GN224 GP590 GQ240 GR30 GT502 GU1 GW245 GY592 HK852 HN504 HR385 HT509 HU36 ID62 IE353 IL972 IM44 IN91 IO246 IQ964 IR98 IS354 IT39 JE44 JM1 JO962 JP81 KE254 KG996 KH855 KI686 KM269 KN1 KP850 KR82 KW965 KY1 KZ7 LA856 LB961 LC1 LI423 LK94 LR231 LS266 LT370 LU352 LV371 LY218 MA212 MC377 MD373 ME382 MF590 MG261 MH692 MK389 ML223 MM95 MN976 MO853 MP1 MQ596 MR222 MS1 MT356 MU230 MV960 MW265 MX52 MY60 MZ258 NA264 NC687 NE227 NF672 NG234 NI505 NL31 NO47 NP977 NR674 NU683 NZ64 OM968 PA507 PE51 PF689 PG675 PH63 PK92 PL48 PM508 PR1 PS970 PT351 PW680 PY595 QA974 RE262 RO40 RS381 RU7 RW250 SA966 SB677 SC248 SD249 SE46 SG65 SH290 SI386 SJ47 SK421 SL232 SM378 SN221 SO252 SR597 SS211 ST239 SV503 SX1 SY963 SZ268 TC1 TD235 TG228 TH66 TJ992 TK690 TL670 TM993 TN216 TO676 TR90 TT1 TV688 TW886 TZ255 UA380 UG256 US1 UY598 UZ998 VA39 VC1 VE58 VG1 VI1 VN84 VU678 WF681 WS685 XK383 YE967 YT262 ZA27 ZM260 ZW263 AQ672 BV47 GS500 HM672 PN64 TF262 UM1"
+  .split(" ").map(entry => [entry.slice(0, 2), entry.slice(2)]);
+const COUNTRY_FIELDS = ["country", "nationality", "document_country"];
+const regionNames = (() => {
+  try { return new Intl.DisplayNames([navigator.language, "en"], {type: "region"}); } catch (_) { return null; }
+})();
+const countryLabel = code => `${String.fromCodePoint(...[...code].map(c => 0x1f1a5 + c.charCodeAt(0)))} ${regionNames?.of(code) || code}`;
+// The code for what the person chose or typed: a list entry, a name or a code.
+function countryCode(text) {
+  const wanted = text.trim().toLowerCase();
+  if (!wanted) return "";
+  const found = CALLING_CODES.find(([code, calling]) => [code.toLowerCase(), countryLabel(code).toLowerCase(),
+    `${countryLabel(code)} +${calling}`.toLowerCase(), (regionNames?.of(code) || "").toLowerCase()].includes(wanted));
+  return found ? found[0] : null;
+}
+
+function setupRecordFields() {
+  const sorted = CALLING_CODES.map(([code, calling]) => [countryLabel(code), calling])
+    .sort((a, b) => a[0].slice(5).localeCompare(b[0].slice(5)));
+  document.getElementById("countries").replaceChildren(...sorted.map(([label]) => new Option(label, label)));
+  document.getElementById("phone-countries").replaceChildren(...sorted.map(([label, calling]) => new Option(`${label} +${calling}`, `${label} +${calling}`)));
+  // Day, month, year in that order: a date box follows the browser's locale
+  // and shows month first to many people.
+  const months = Array.from({length: 12}, (_, month) => new Date(2000, month, 1).toLocaleString(navigator.language, {month: "long"}));
+  for (const group of document.querySelectorAll(".date-parts")) {
+    const target = document.getElementById(group.dataset.date);
+    const part = (label, node) => { const wrap = document.createElement("label"); wrap.append(label, node); return wrap; };
+    const day = Object.assign(document.createElement("input"), {inputMode: "numeric", maxLength: 2, placeholder: "DD", autocomplete: "off"});
+    const month = document.createElement("select");
+    month.append(new Option("Month", ""), ...months.map((name, index) => new Option(name, String(index + 1))));
+    const year = Object.assign(document.createElement("input"), {inputMode: "numeric", maxLength: 4, placeholder: "YYYY", autocomplete: "off"});
+    const legend = document.createElement("span");
+    legend.textContent = group.dataset.label;
+    group.append(legend, part("Day", day), part("Month", month), part("Year", year));
+    const sync = () => {
+      const [d, m, y] = [day.value.trim(), month.value, year.value.trim()].map(Number);
+      const empty = !day.value.trim() && !month.value && !year.value.trim();
+      const date = new Date(Date.UTC(y, m - 1, d));
+      const valid = y >= 1900 && y <= 2200 && date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+      target.value = valid ? date.toISOString().slice(0, 10) : "";
+      target.dataset.incomplete = !empty && !valid ? group.dataset.label : "";
+    };
+    for (const node of [day, month, year]) node.addEventListener("input", sync);
+  }
+}
+
 function cardFieldsInput(session) {
   const effect = session.review_manifest.card_effect;
   if (effect.kind === "save_record") {
     const record = {};
     const block = effect.record_kind === "login" ? recordLogin : effect.record_kind === "item" ? recordItem : recordPerson;
     for (const field of block.querySelectorAll("input,select")) {
+      if (!field.id.startsWith("record-")) continue;
       if (!field.checkValidity()) { field.reportValidity(); throw new CardFieldError("Check the details."); }
+      if (field.dataset.incomplete) throw new CardFieldError(`${field.dataset.incomplete}: enter a real day, month and year, or clear all three.`);
       const key = field.id.slice("record-".length);
       let value = key === "password" ? field.value : field.value.trim();
       if (field.required && !value) {field.focus();throw new CardFieldError("Fill in the required fields.");}
-      if (["nationality", "document_country", "country"].includes(key)) value = value.toUpperCase();
+      if (COUNTRY_FIELDS.includes(key)) {
+        value = countryCode(value);
+        if (value === null) {field.focus();throw new CardFieldError("Choose the country from the list.");}
+      }
+      if (key === "phone" && value && !value.startsWith("+")) {
+        const picked = document.getElementById("phone-country");
+        const code = countryCode(picked.value);
+        if (!code) {picked.focus();throw new CardFieldError("Choose the country of the phone number, or start the number with +.");}
+        value = `+${CALLING_CODES.find(entry => entry[0] === code)[1]} ${value}`;
+      }
       if (value) record[key] = value;
     }
     return {record};
@@ -4433,6 +4492,7 @@ async function loadCeremony() {
   // approval is enabled, including a page first opened after its deadline.
   approve.disabled = false;
   setupCardFields();
+  setupRecordFields();
   cardFields.hidden = session.review_manifest?.card_effect?.kind !== "add";
   const recordEffect = session.review_manifest?.card_effect;
   recordFields.hidden = recordEffect?.kind !== "save_record";
