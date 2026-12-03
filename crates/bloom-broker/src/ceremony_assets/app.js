@@ -2499,6 +2499,8 @@ function setupRecordFields() {
     const year = Object.assign(document.createElement("input"), {inputMode: "numeric", maxLength: 4, placeholder: "YYYY", autocomplete: "off"});
     const legend = document.createElement("span");
     legend.textContent = group.dataset.label;
+    const prefix = group.dataset.date.replace("record-", "date-");
+    [day.id, month.id, year.id] = ["day", "month", "year"].map(name => `${prefix}-${name}`);
     group.append(legend, part("Day", day), part("Month", month), part("Year", year));
     const sync = () => {
       const [d, m, y] = [day.value.trim(), month.value, year.value.trim()].map(Number);
