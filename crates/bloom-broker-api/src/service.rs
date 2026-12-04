@@ -207,6 +207,8 @@ pub struct ApprovalLimitState {
     pub committed_signatures: DecimalU64,
     pub reserved_signatures: DecimalU64,
     pub quarantined_signatures: DecimalU64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_budget_state: Option<crate::SessionBudgetState>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -361,6 +363,8 @@ pub struct CeremonyPublicStatus {
 #[allow(clippy::large_enum_variant)]
 #[serde(tag = "method", content = "body", deny_unknown_fields)]
 pub enum MachineBrokerRequest {
+    #[serde(rename = "session.stop")]
+    SessionStop(crate::SessionStopRequest),
     #[serde(rename = "traveler.list")]
     TravelerList(Empty),
     #[serde(rename = "traveler.save")]
@@ -472,6 +476,8 @@ pub enum MachineBrokerRequest {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "method", content = "body", deny_unknown_fields)]
 pub enum MachineBrokerResponse {
+    #[serde(rename = "session.stop")]
+    SessionStop(crate::SessionStopResponse),
     #[serde(rename = "traveler.list")]
     TravelerList(Vec<crate::TravelerPublic>),
     #[serde(rename = "traveler.save")]
@@ -612,6 +618,7 @@ impl crate::TypedRequestMethod for MachineBrokerRequest {
     fn operation_id(&self) -> Result<Option<OperationId>, crate::WireError> {
         use MachineBrokerRequest as Request;
         Ok(match self {
+            Request::SessionStop(request) => Some(request.operation_id.clone()),
             Request::TravelerSave(request) => Some(request.operation_id.clone()),
             Request::TravelerDelete(request) => Some(request.operation_id.clone()),
             Request::CardAdd(request) => Some(request.operation_id.clone()),

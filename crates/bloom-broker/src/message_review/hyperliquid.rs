@@ -170,10 +170,60 @@ fn leg_fee_micros(price: &str, size: &str, rate: u32) -> Result<u64, ProtocolErr
     bound.try_into().map_err(|_| overflow())
 }
 
+/// The class a delegated, non-builder exchange action signs under.
+const AGENT_ACTION_CLASS: &str = "hyperliquid.agent_action";
+
+/// Whether a reusable-grant use must carry the L1 action witness, because a
+/// generic `Agent` envelope signs the same bytes but hides the order.
+pub(crate) fn requires_use_witness(claim: Option<&bloom_broker_api::PetalUseClaim>) -> bool {
+    claim.is_some_and(|claim| {
+        matches!(
+            claim.operation_class.as_str(),
+            BUILDER_ORDER_CLASS | AGENT_ACTION_CLASS
+        )
+    })
+}
+
+/// Exact approval: a builder order must arrive as an L1 action Broker can
+/// bound, and any builder fee must match a claim that declares it.
+pub(super) fn validate_exact(
+    claim: Option<&bloom_broker_api::PetalUseClaim>,
+    review: &MessageReview,
+) -> Result<(), ProtocolError> {
+    let Some(claim) = claim else {
+        return match review.builder_fee_bound {
+            None => Ok(()),
+            Some(_) => Err(invalid(
+                "an order carrying a builder fee requires its hyperliquid.builder_order claim",
+            )),
+        };
+    };
+    if claim.operation_class.as_str() == BUILDER_ORDER_CLASS && review.kind != "hyperliquid_l1" {
+        return Err(invalid(
+            "hyperliquid.builder_order requires its Hyperliquid L1 action review",
+        ));
+    }
+    validate_builder_fee(claim, review)
+}
+
+/// Signing use under a reusable grant: delegated exchange actions need the
+/// ordered L1 witness, then the same builder-fee bound as an exact approval.
+pub(super) fn validate_use(
+    claim: Option<&bloom_broker_api::PetalUseClaim>,
+    review: &MessageReview,
+) -> Result<(), ProtocolError> {
+    if requires_use_witness(claim) && review.kind != "hyperliquid_l1" {
+        return Err(invalid(
+            "Delegated Hyperliquid actions require an ordered L1 action review",
+        ));
+    }
+    validate_exact(claim, review)
+}
+
 /// A builder fee needs [`BUILDER_ORDER_CLASS`], and that class needs a builder
 /// fee declared in HyperCore USDC at no less than Broker's own bound. Every
 /// other class must declare no fee for a builder to be paid.
-pub(super) fn validate_builder_fee(
+fn validate_builder_fee(
     claim: &bloom_broker_api::PetalUseClaim,
     review: &MessageReview,
 ) -> Result<(), ProtocolError> {
@@ -620,69 +670,6 @@ fn usdc_base_units(value: &str) -> Result<String, ProtocolError> {
         .and_then(|value| value.checked_add(fraction))
         .map(|value| value.to_string())
         .ok_or_else(|| invalid("HyperCore amount is too large"))
-}
-
-pub(super) fn validate_payment(
-    request: &bloom_broker_api::ApprovalPrepareRequest,
-    review: &MessageReview,
-    class: &str,
-) -> Result<(), ProtocolError> {
-    if !matches!(class, "hyperliquid.usd_send" | "hyperliquid.withdraw") {
-        return Ok(());
-    }
-    let value = |name: &str| {
-        review
-            .fields
-            .iter()
-            .find(|field| field.path == name)
-            .map(|field| field.value.as_str())
-            .ok_or_else(|| invalid("HyperCore payment field is missing"))
-    };
-    let amount = usdc_base_units(value("USDC amount (HyperCore venue units)")?)?;
-    let recipient = value("destination")?
-        .parse::<Address>()
-        .map_err(|_| invalid("invalid HyperCore payment destination"))?;
-    let claim = request
-        .petal_use_claim
-        .as_ref()
-        .ok_or_else(|| invalid("HyperCore payment claim is missing"))?;
-    let [debit] = claim.declared_debits.as_slice() else {
-        return Err(invalid(
-            "HyperCore payment must declare its exact USDC debit",
-        ));
-    };
-    if debit.asset.chain.as_str() != "hyperliquid"
-        || debit.asset.asset != "usdc"
-        || debit.amount.as_str() != amount
-        || !request
-            .terms
-            .limits
-            .value_limits
-            .iter()
-            .any(|limit| limit.asset == debit.asset && limit.lifetime.as_str() == amount)
-    {
-        return Err(invalid(
-            "HyperCore payment claim or approval differs from the signed debit",
-        ));
-    }
-    let expected_chain = if class == "hyperliquid.withdraw" {
-        "arbitrum"
-    } else {
-        "hyperliquid"
-    };
-    let [destination] = claim.declared_destinations.as_slice() else {
-        return Err(invalid(
-            "HyperCore payment must declare its signed destination",
-        ));
-    };
-    if destination.chain.as_str() != expected_chain
-        || destination.destination.parse::<Address>().ok() != Some(recipient)
-    {
-        return Err(invalid(
-            "HyperCore payment claim differs from the signed destination",
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
