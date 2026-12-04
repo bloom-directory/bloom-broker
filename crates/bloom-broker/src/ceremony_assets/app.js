@@ -2534,6 +2534,8 @@ function cardFieldsInput(session) {
         const picked = document.getElementById("phone-country");
         const code = countryCode(picked.value);
         if (!code) {picked.focus();throw new CardFieldError("Choose the country of the phone number, or start the number with +.");}
+        // Most countries drop a leading 0 after the country code; Italy keeps it.
+        if (value.startsWith("0") && !["IT", "SM", "VA"].includes(code)) {field.focus();throw new CardFieldError("Leave out the leading 0, or type the whole number starting with +.");}
         value = `+${CALLING_CODES.find(entry => entry[0] === code)[1]} ${value}`;
       }
       // Signer refuses these after the passkey; say so before it.
