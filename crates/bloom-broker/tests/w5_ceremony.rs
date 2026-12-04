@@ -3480,7 +3480,8 @@ fn browser_ceremony_state_survives_reload_and_reuses_one_output_key() {
         "database.transaction(browserStateStore, \"readwrite\")",
         "store.get(session.ceremony_id)",
         "{name: \"X25519\"}, false, [\"deriveBits\"]",
-        "await purgeExpiredBrowserState()",
+        "const browserStatePurged = purgeExpiredBrowserState()",
+        "await browserStatePurged",
         "await clearBrowserState(ceremonyId)",
     ] {
         assert!(
