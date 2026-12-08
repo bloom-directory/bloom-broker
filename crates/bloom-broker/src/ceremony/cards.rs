@@ -276,6 +276,20 @@ pub enum CheckoutIntakeRequest {
         #[serde(default)]
         order_fields: Vec<OrderField>,
     },
+    /// Authorize one shopping purchase in a single passkey tap: release the
+    /// named person/item records and saved card (with CVC) for `shop_origin`,
+    /// capped at `max_total_minor` in `currency`.
+    Bundle {
+        operation_id: OperationId,
+        card_id: Token,
+        record_ids: Vec<Token>,
+        shop_origin: String,
+        max_total_minor: u64,
+        currency: String,
+        recipient_key: Base64UrlBytes,
+        agent_description: String,
+        challenge_url: String,
+    },
     /// Without a card, the human takes over the browser for a login or code.
     Manual {
         operation_id: OperationId,
@@ -422,13 +436,26 @@ impl CeremonyBroker {
                         .ok()
                         .and_then(|u| u.host_str().map(str::to_owned))
                 }
+                CardEffect::CheckoutBundle { shop_origin, .. } => url::Url::parse(shop_origin)
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_owned)),
                 _ => None,
             };
             let record = match request.effect.record_id() {
                 Some(id) => self.record_list()?.into_iter().find(|r| &r.record_id == id),
                 None => None,
             };
-            let review = serde_json::json!({"card_effect":request.effect, "card":card, "record":record, "host":host});
+            let bundle_records: Vec<bloom_signer_api::RecordPublic> = match &request.effect {
+                CardEffect::CheckoutBundle { record_ids, .. } => {
+                    let all = self.record_list()?;
+                    record_ids
+                        .iter()
+                        .filter_map(|id| all.iter().find(|r| &r.record_id == id).cloned())
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
+            let review = serde_json::json!({"card_effect":request.effect, "card":card, "record":record, "bundle_records":bundle_records, "host":host});
             let origin = self.origin_for_surface(&prepared.contribution.surface)?;
             let contribution_digest = prepared
                 .contribution
@@ -550,6 +577,32 @@ impl CeremonyBroker {
                     now_ms,
                 )
             }
+            CheckoutIntakeRequest::Bundle {
+                operation_id,
+                card_id,
+                record_ids,
+                shop_origin,
+                max_total_minor,
+                currency,
+                recipient_key,
+                agent_description,
+                challenge_url,
+            } => self.prepare_checkout_channel(
+                operation_id,
+                CardEffect::CheckoutBundle {
+                    card_id,
+                    record_ids,
+                    shop_origin,
+                    max_total_minor,
+                    currency,
+                    recipient_key,
+                    agent_description,
+                },
+                challenge_url,
+                None,
+                Vec::new(),
+                now_ms,
+            ),
             CheckoutIntakeRequest::Manual {
                 operation_id,
                 card_id,

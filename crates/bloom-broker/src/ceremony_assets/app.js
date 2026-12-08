@@ -1578,6 +1578,31 @@ function renderCardReview(session) {
       })
       .catch(() => {});
     reviewNode.replaceChildren(facts, entered, preview, el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description), el("p", {}, "Bloom reports the merchant's confirmation; it does not verify your bank charge."));
+  } else if (effect.kind === "checkout_bundle") {
+    document.getElementById("page-title").textContent = "Approve flight / purchase";
+    document.getElementById("page-lede").textContent = "One approval covers filling your saved details and paying once up to the maximum below. Bloom will refuse to pay if the final total is higher.";
+    const website = el("span");
+    const domain = manifest.host;
+    const index = domain ? effect.shop_origin.lastIndexOf(domain) : -1;
+    if (index >= 0) website.append(effect.shop_origin.slice(0, index), el("strong", {}, domain), effect.shop_origin.slice(index + domain.length));
+    else website.textContent = effect.shop_origin;
+    fact("Website", website);
+    const scale = ({
+      BIF:0,CLP:0,DJF:0,GNF:0,ISK:0,JPY:0,KMF:0,KRW:0,PYG:0,RWF:0,UGX:0,UYI:0,VND:0,VUV:0,XAF:0,XOF:0,XPF:0,
+      BHD:3,IQD:3,JOD:3,KWD:3,LYD:3,OMR:3,TND:3,
+      CLF:4,UYW:4,
+    })[effect.currency] ?? 2;
+    const units = 10n ** BigInt(scale);
+    const exact = BigInt(effect.max_total_minor);
+    const maxMoney = new Intl.NumberFormat("en", {style: "currency", currency: effect.currency, minimumFractionDigits: scale, maximumFractionDigits: scale})
+      .formatToParts(exact / units)
+      .map(part => part.type === "fraction" ? String(exact % units).padStart(scale, "0") : part.value).join("");
+    fact("Maximum total", `${maxMoney} (${effect.currency})`);
+    const names = (manifest.bundle_records || []).map(r => `${r.label} (${r.record_id})`).join(", ") || (effect.record_ids || []).join(", ");
+    fact("Details shared", names);
+    if (effect.agent_description) {
+      facts.append(el("div", {class: "callout notice"}, el("div", {class: "callout-title"}, "What the agent said"), el("p", {}, effect.agent_description)));
+    }
   } else if (effect.kind === "manual_checkout" && !effect.card_id) {
     document.getElementById("page-title").textContent = "Open Bloom's browser";
     panelKicker.textContent = "Review this request";
@@ -2551,7 +2576,7 @@ function cardFieldsInput(session) {
     return {record};
   }
   const ids = session.review_manifest.card_effect.kind === "add" ? ["card-number", "card-expiry", "card-name"]
-    : session.review_manifest.card_effect.kind === "checkout" ? ["card-cvc"] : [];
+    : ["checkout", "checkout_bundle"].includes(session.review_manifest.card_effect.kind) ? ["card-cvc"] : [];
   savedCardBrand = session.review_manifest.card?.brand;
   const results = Object.fromEntries(ids.map(id => [id, checkCardField(id)]));
   const invalid = ids.find(id => results[id].error);
@@ -4515,7 +4540,7 @@ async function loadCeremony() {
   document.getElementById("record-replace-note").textContent = recordItem.hidden
     ? "Saving again under this label replaces the details. Blank optional fields are forgotten."
     : "Saving again under this label replaces the value.";
-  cardCvcFields.hidden = session.review_manifest?.card_effect?.kind !== "checkout";
+  cardCvcFields.hidden = !["checkout", "checkout_bundle"].includes(session.review_manifest?.card_effect?.kind);
   renderReview(session);
   recoveryFields.hidden = session.ceremony_kind !== "wallet_recovery";
   exportFields.hidden = session.ceremony_kind !== "wallet_export";
@@ -4830,7 +4855,8 @@ async function finishBrowserResult(session, result) {
     approve.hidden = true;
     cancel.hidden = true;
     // An agent-requested fill or sign-in has no private view to open.
-    const agentFill = effect.kind === "fill_record" && (effect.agent_visible || session.review_manifest.record?.kind === "login");
+    if (effect.kind === "checkout_bundle") statusNode.textContent = "Approved. Bloom is filling your details and paying once up to the approved maximum; no more approvals needed.";
+    const agentFill = effect.kind === "checkout_bundle" || (effect.kind === "fill_record" && (effect.agent_visible || session.review_manifest.record?.kind === "login"));
     if (result.challenge_url && !agentFill) {
       const link = el("a", {href: result.challenge_url, target: "_blank", rel: "noopener noreferrer", class: "primary-link"}, effect.kind === "manual_checkout" && !effect.card_id ? "Open Bloom's browser" : "Open private checkout view");
       reviewNode.append(el("p", {}, link));
