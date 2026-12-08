@@ -549,13 +549,13 @@ impl CustodyPrepareRequest {
     }
 }
 
-/// The family request list contains one or two unique profiles and no pinned
-/// account. Signer chooses the one number every family shares.
+/// The family request list contains one to all supported unique profiles and
+/// no pinned account. Signer chooses the one number every family shares.
 fn validate_derivation_requests(requests: &[DerivedAccountRequest]) -> Result<(), ProtocolError> {
-    if requests.is_empty() || requests.len() > 2 {
+    if requests.is_empty() || requests.len() > crate::DerivationProfile::ALL.len() {
         return Err(ProtocolError::new(
             ProtocolErrorCode::MalformedFrame,
-            "account allocation requires one or two derivation requests",
+            "account allocation requires between one and all supported derivation requests",
         ));
     }
     let mut profiles = std::collections::HashSet::new();
