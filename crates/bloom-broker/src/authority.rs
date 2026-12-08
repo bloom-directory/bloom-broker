@@ -2594,6 +2594,23 @@ impl BrokerAuthority {
                 "current provenance differs from the frozen approval record",
             ));
         }
+        let is_bitcoin_key = matches!(
+            terms.key_ref.derivation,
+            Some(bloom_broker_api::DerivationRef::Bip39Multicurve {
+                profile: bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1,
+                ..
+            })
+        );
+        if is_bitcoin_key
+            && (!matches!(&terms.selector, ApprovalSelector::Exact { .. })
+                || input.request.system_use_claim.is_none()
+                || input.request.petal_use_claim.is_some())
+        {
+            return Err(denied(
+                "ASSURANCE_CONTRACT_INCOMPLETE",
+                "Bitcoin BIP-84 keys require an exact approval with a proof-verified Bitcoin system claim",
+            ));
+        }
         let (values, assurance, fee_asset) = match (
             &terms.selector,
             &input.request.petal_use_claim,
@@ -2941,23 +2958,50 @@ impl BrokerAuthority {
         ordered_hashes: &[Digest32],
         payload_digests: &[Digest32],
     ) -> Result<(), AuthorityError> {
-        if payloads.len() != 1
-            || payload_digests.len() != 1
-            || &claim.component_id != component_id
+        if &claim.component_id != component_id
             || &claim.action_class != action_class
             || !allowed_operation_classes.contains(&claim.operation_class)
             || claim.crypto_suite != input.request.crypto_suite
             || !terms.allowed_crypto_suites.contains(&claim.crypto_suite)
-            || claim.payload_digest != payload_digests[0]
             || claim.ordered_hashes != ordered_hashes
-            || claim.chain_context.chain_family.as_str() != "solana"
             || claim.chain_context.genesis_hash.is_empty()
-            || claim.chain_context.recent_blockhash.is_empty()
         {
             return Err(denied(
                 "SYSTEM_CLAIM_MISMATCH",
                 "system claim identity, class, payload, hashes, or chain context changed",
             ));
+        }
+        match claim.chain_context.chain_family.as_str() {
+            "solana" => {
+                if payloads.len() != 1
+                    || payload_digests.len() != 1
+                    || claim.payload_digest != payload_digests[0]
+                    || claim.chain_context.recent_blockhash.is_empty()
+                {
+                    return Err(denied(
+                        "SYSTEM_CLAIM_MISMATCH",
+                        "Solana system claim requires one payload, matching digest, and recent_blockhash",
+                    ));
+                }
+            }
+            "bitcoin" => {
+                if payloads.is_empty()
+                    || payloads.len() > 32
+                    || payload_digests.len() != payloads.len()
+                    || claim.crypto_suite != CryptoSuite::Secp256k1Sha256Recoverable
+                {
+                    return Err(denied(
+                        "SYSTEM_CLAIM_MISMATCH",
+                        "Bitcoin system claim requires 1..=32 payloads and Secp256k1Sha256Recoverable",
+                    ));
+                }
+            }
+            _ => {
+                return Err(denied(
+                    "SYSTEM_CLAIM_MISMATCH",
+                    "unsupported system claim chain family",
+                ));
+            }
         }
         if assurance_rank(claim.claim_assurance.level())
             < assurance_rank(ClaimAssuranceLevel::ProofVerified)

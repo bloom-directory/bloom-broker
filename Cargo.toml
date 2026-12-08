@@ -18,8 +18,8 @@ license = "MIT"
 
 [workspace.dependencies]
 bloom-rpc-wire = { git = "https://github.com/bloom-directory/bloom-service-runtime.git", rev = "49fbea461b9a58889b8b08be0c0c851f31fdafd2" }
-bloom-signer-api = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "b086927ddb6df9db87b12b8ff8a891465f25c8fb" }
-bloom-signer-vectors = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "b086927ddb6df9db87b12b8ff8a891465f25c8fb" }
+bloom-signer-api = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "39b04374a25bda03cc8286942aec96116b2e97cf" }
+bloom-signer-vectors = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "39b04374a25bda03cc8286942aec96116b2e97cf" }
 bloom-bitcoin-verify = { path = "crates/bloom-bitcoin-verify" }
 bloom-solana-verify = { path = "crates/bloom-solana-verify" }
 bloom-solana-clear-signing = { path = "crates/bloom-solana-clear-signing" }
@@ -33,7 +33,7 @@ alloy-dyn-abi = "1.7.3"
 alloy-json-abi = "1.7.3"
 alloy-primitives = "1.7.3"
 bech32 = "0.11"
-bitcoin = { version = "0.32", default-features = false, features = ["std", "secp-recovery"] }
+bitcoin = { version = "0.32", default-features = false, features = ["std"] }
 bs58 = "0.5"
 bloom-triad-local-transport = { git = "https://github.com/bloom-directory/bloom-service-runtime.git", rev = "49fbea461b9a58889b8b08be0c0c851f31fdafd2" }
 bloom-audit-checkpoint = { git = "https://github.com/bloom-directory/bloom-service-runtime.git", rev = "49fbea461b9a58889b8b08be0c0c851f31fdafd2" }

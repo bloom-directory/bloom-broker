@@ -1,10 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
 use bitcoin::consensus::encode::{deserialize_hex, serialize};
 use bitcoin::hashes::Hash as _;
 use bitcoin::sighash::{EcdsaSighashType, SighashCache};
-use bitcoin::{Address, Amount, CompressedPublicKey, Network, ScriptBuf, Sequence, Transaction};
+use bitcoin::{Address, Amount, CompressedPublicKey, Network, ScriptBuf, Transaction, Txid};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
@@ -35,7 +35,6 @@ pub struct VerifiedBitcoinTransfer {
     pub fee_sats: u64,
     pub estimated_vbytes: u64,
     pub input_count: usize,
-    pub rbf_enabled: bool,
     pub payload_digest: [u8; 32],
 }
 
@@ -45,16 +44,28 @@ pub enum VerifyError {
     PayloadDigestMismatch,
     #[error("malformed evidence JSON: {0}")]
     MalformedEvidence(String),
-    #[error("unsupported Bitcoin network: {0}")]
-    UnsupportedNetwork(String),
     #[error("malformed unsigned Bitcoin transaction: {0}")]
     MalformedTransaction(String),
     #[error("unsigned transaction is not canonically encoded")]
     NonCanonicalTransaction,
     #[error("input count must be between 1 and {MAX_INPUTS}, got {0}")]
     InvalidInputCount(usize),
-    #[error("input_values_sats length ({values}) does not match input count ({inputs})")]
-    InputValuesLengthMismatch { values: usize, inputs: usize },
+    #[error("prev_txs_hex count ({prev_txs}) must be between 1 and input count ({inputs})")]
+    InvalidPrevTxCount { prev_txs: usize, inputs: usize },
+    #[error("malformed previous transaction {index}: {reason}")]
+    MalformedPrevTx { index: usize, reason: String },
+    #[error("previous transaction {0} is not canonically encoded")]
+    NonCanonicalPrevTx(usize),
+    #[error("duplicate previous transaction {0}")]
+    DuplicatePrevTx(String),
+    #[error("missing previous transaction for input {0}")]
+    MissingPrevTx(usize),
+    #[error("unused previous transaction in evidence")]
+    UnusedPrevTx,
+    #[error("input {index} references out-of-bounds vout {vout}")]
+    InvalidPrevOutIndex { index: usize, vout: u32 },
+    #[error("input {0} previous output scriptPubKey does not belong to the signer's P2WPKH key")]
+    InputScriptMismatch(usize),
     #[error("ordered_hashes length ({hashes}) does not match input count ({inputs})")]
     OrderedHashesLengthMismatch { hashes: usize, inputs: usize },
     #[error("duplicate input outpoint in transaction")]
@@ -65,7 +76,7 @@ pub enum VerifyError {
     InvalidSignerPublicKey,
     #[error("input {0} BIP-143 sighash does not match ordered_hashes")]
     SighashMismatch(usize),
-    #[error("invalid destination address for network: {0}")]
+    #[error("invalid Bitcoin mainnet destination address: {0}")]
     InvalidDestinationAddress(String),
     #[error("output {index} is below dust limit ({value} < {dust})")]
     DustOutput { index: usize, value: u64, dust: u64 },
@@ -85,16 +96,7 @@ pub enum VerifyError {
     FeeRateOutOfBounds { fee_sats: u64, vbytes: u64 },
 }
 
-fn parse_network(name: &str) -> Result<Network, VerifyError> {
-    match name {
-        "bitcoin" => Ok(Network::Bitcoin),
-        "signet" => Ok(Network::Signet),
-        "regtest" => Ok(Network::Regtest),
-        other => Err(VerifyError::UnsupportedNetwork(other.to_owned())),
-    }
-}
-
-/// Independently parse and verify a native Bitcoin P2WPKH transfer.
+/// Independently parse and verify a native Bitcoin mainnet P2WPKH transfer.
 pub fn verify_native_transfer(
     evidence_bytes: &[u8],
     expected_compressed_pubkey: [u8; 33],
@@ -113,7 +115,6 @@ pub fn verify_native_transfer(
 
     let evidence: BitcoinTransferEvidence = serde_json::from_slice(evidence_bytes)
         .map_err(|error| VerifyError::MalformedEvidence(error.to_string()))?;
-    let network = parse_network(&evidence.network)?;
 
     let raw_tx = hex::decode(&evidence.unsigned_tx_hex)
         .map_err(|error| VerifyError::MalformedTransaction(error.to_string()))?;
@@ -127,9 +128,9 @@ pub fn verify_native_transfer(
     if input_count == 0 || input_count > MAX_INPUTS {
         return Err(VerifyError::InvalidInputCount(input_count));
     }
-    if evidence.input_values_sats.len() != input_count {
-        return Err(VerifyError::InputValuesLengthMismatch {
-            values: evidence.input_values_sats.len(),
+    if evidence.prev_txs_hex.is_empty() || evidence.prev_txs_hex.len() > input_count {
+        return Err(VerifyError::InvalidPrevTxCount {
+            prev_txs: evidence.prev_txs_hex.len(),
             inputs: input_count,
         });
     }
@@ -140,13 +141,24 @@ pub fn verify_native_transfer(
         });
     }
 
-    let mut seen_outpoints = HashSet::with_capacity(input_count);
-    for (index, input) in tx.input.iter().enumerate() {
-        if !seen_outpoints.insert(input.previous_output) {
-            return Err(VerifyError::DuplicateInputOutpoint);
+    let mut prev_txs: HashMap<Txid, Transaction> =
+        HashMap::with_capacity(evidence.prev_txs_hex.len());
+    for (index, prev_hex) in evidence.prev_txs_hex.iter().enumerate() {
+        let raw_prev = hex::decode(prev_hex).map_err(|error| VerifyError::MalformedPrevTx {
+            index,
+            reason: error.to_string(),
+        })?;
+        let prev_tx: Transaction =
+            deserialize_hex(prev_hex).map_err(|error| VerifyError::MalformedPrevTx {
+                index,
+                reason: error.to_string(),
+            })?;
+        if serialize(&prev_tx) != raw_prev {
+            return Err(VerifyError::NonCanonicalPrevTx(index));
         }
-        if !input.script_sig.is_empty() || !input.witness.is_empty() {
-            return Err(VerifyError::NonEmptyInputScriptOrWitness(index));
+        let txid = prev_tx.compute_txid();
+        if prev_txs.insert(txid, prev_tx).is_some() {
+            return Err(VerifyError::DuplicatePrevTx(txid.to_string()));
         }
     }
 
@@ -154,11 +166,40 @@ pub fn verify_native_transfer(
         .map_err(|_| VerifyError::InvalidSignerPublicKey)?;
     let wpkh = signer_pubkey.wpubkey_hash();
     let expected_p2wpkh = ScriptBuf::new_p2wpkh(&wpkh);
-    let sender_address = Address::p2wpkh(&signer_pubkey, network).to_string();
+    let sender_address = Address::p2wpkh(&signer_pubkey, Network::Bitcoin).to_string();
+
+    let mut seen_outpoints = HashSet::with_capacity(input_count);
+    let mut used_prev_txids = HashSet::with_capacity(prev_txs.len());
+    let mut verified_input_values = Vec::with_capacity(input_count);
+    for (index, input) in tx.input.iter().enumerate() {
+        if !seen_outpoints.insert(input.previous_output) {
+            return Err(VerifyError::DuplicateInputOutpoint);
+        }
+        if !input.script_sig.is_empty() || !input.witness.is_empty() {
+            return Err(VerifyError::NonEmptyInputScriptOrWitness(index));
+        }
+        let prev_tx = prev_txs
+            .get(&input.previous_output.txid)
+            .ok_or(VerifyError::MissingPrevTx(index))?;
+        used_prev_txids.insert(input.previous_output.txid);
+        let prev_out = prev_tx
+            .output
+            .get(input.previous_output.vout as usize)
+            .ok_or(VerifyError::InvalidPrevOutIndex {
+                index,
+                vout: input.previous_output.vout,
+            })?;
+        if prev_out.script_pubkey != expected_p2wpkh {
+            return Err(VerifyError::InputScriptMismatch(index));
+        }
+        verified_input_values.push(prev_out.value.to_sat());
+    }
+    if used_prev_txids.len() != prev_txs.len() {
+        return Err(VerifyError::UnusedPrevTx);
+    }
 
     let mut sighash_cache = SighashCache::new(&tx);
-    for (index, (&value_sats, expected_hash)) in evidence
-        .input_values_sats
+    for (index, (&value_sats, expected_hash)) in verified_input_values
         .iter()
         .zip(expected_ordered_hashes.iter())
         .enumerate()
@@ -178,7 +219,7 @@ pub fn verify_native_transfer(
 
     let destination_addr = Address::from_str(expected_destination)
         .map_err(|error| VerifyError::InvalidDestinationAddress(error.to_string()))?
-        .require_network(network)
+        .require_network(Network::Bitcoin)
         .map_err(|error| VerifyError::InvalidDestinationAddress(error.to_string()))?;
     let expected_dest_script = destination_addr.script_pubkey();
 
@@ -253,8 +294,7 @@ pub fn verify_native_transfer(
         ));
     }
 
-    let total_in = evidence
-        .input_values_sats
+    let total_in = verified_input_values
         .iter()
         .try_fold(0u64, |acc, &v| acc.checked_add(v))
         .ok_or(VerifyError::AmountOverflow)?;
@@ -301,10 +341,6 @@ pub fn verify_native_transfer(
         });
     }
 
-    let rbf_enabled = tx.input.iter().any(|input| {
-        input.sequence.to_consensus_u32() < Sequence::ENABLE_RBF_NO_LOCKTIME.to_consensus_u32() + 1
-    });
-
     Ok(VerifiedBitcoinTransfer {
         sender_address,
         destination: destination_addr.to_string(),
@@ -313,7 +349,6 @@ pub fn verify_native_transfer(
         fee_sats,
         estimated_vbytes,
         input_count,
-        rbf_enabled,
         payload_digest,
     })
 }
@@ -324,7 +359,7 @@ mod tests {
     use bitcoin::absolute::LockTime;
     use bitcoin::consensus::encode::serialize_hex;
     use bitcoin::transaction::Version;
-    use bitcoin::{OutPoint, TxIn, TxOut, Txid, Witness};
+    use bitcoin::{OutPoint, Sequence, TxIn, TxOut, Witness};
 
     fn test_pubkey() -> [u8; 33] {
         // Official BIP-84 vector pubkey for m/84'/0'/0'/0/0
@@ -334,27 +369,47 @@ mod tests {
             .unwrap()
     }
 
+    fn funding_tx(tag: u32, script_pubkey: ScriptBuf, value_sats: u64) -> Transaction {
+        Transaction {
+            version: Version::TWO,
+            lock_time: LockTime::from_consensus(tag),
+            input: vec![TxIn {
+                previous_output: OutPoint::null(),
+                script_sig: ScriptBuf::new(),
+                sequence: Sequence::MAX,
+                witness: Witness::new(),
+            }],
+            output: vec![TxOut {
+                value: Amount::from_sat(value_sats),
+                script_pubkey,
+            }],
+        }
+    }
+
     fn build_valid_tx(
-        inputs: Vec<(u8, u32, u64)>,
+        inputs: Vec<(u32, u64)>,
         dest_addr: &str,
         amount_sats: u64,
         change_sats: Option<u64>,
-        network: Network,
     ) -> (Vec<u8>, Vec<[u8; 32]>) {
         let signer_pk = CompressedPublicKey::from_slice(&test_pubkey()).unwrap();
         let change_script = ScriptBuf::new_p2wpkh(&signer_pk.wpubkey_hash());
         let dest_script = Address::from_str(dest_addr)
             .unwrap()
-            .require_network(network)
-            .unwrap()
+            .assume_checked()
             .script_pubkey();
 
-        let tx_inputs: Vec<TxIn> = inputs
+        let prev_txs: Vec<Transaction> = inputs
             .iter()
-            .map(|(byte, vout, _)| TxIn {
+            .map(|(tag, val)| funding_tx(*tag, change_script.clone(), *val))
+            .collect();
+
+        let tx_inputs: Vec<TxIn> = prev_txs
+            .iter()
+            .map(|prev| TxIn {
                 previous_output: OutPoint {
-                    txid: Txid::from_byte_array([*byte; 32]),
-                    vout: *vout,
+                    txid: prev.compute_txid(),
+                    vout: 0,
                 },
                 script_sig: ScriptBuf::new(),
                 sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
@@ -384,7 +439,7 @@ mod tests {
         let hashes: Vec<[u8; 32]> = inputs
             .iter()
             .enumerate()
-            .map(|(i, (_, _, val))| {
+            .map(|(i, (_, val))| {
                 cache
                     .p2wpkh_signature_hash(
                         i,
@@ -399,29 +454,16 @@ mod tests {
 
         let evidence = BitcoinTransferEvidence {
             unsigned_tx_hex: serialize_hex(&tx),
-            input_values_sats: inputs.iter().map(|(_, _, v)| *v).collect(),
-            network: match network {
-                Network::Bitcoin => "bitcoin",
-                Network::Signet => "signet",
-                Network::Regtest => "regtest",
-                _ => unreachable!(),
-            }
-            .to_owned(),
+            prev_txs_hex: prev_txs.iter().map(serialize_hex).collect(),
         };
         (serde_json::to_vec(&evidence).unwrap(), hashes)
     }
 
     #[test]
     fn verifies_valid_p2wpkh_transfer_with_change_and_taproot_recipient() {
-        // Send from BIP-84 bc1q to a BIP-86 Taproot bc1p address.
         let dest = "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr";
-        let (evidence, hashes) = build_valid_tx(
-            vec![(1, 0, 100_000), (2, 1, 50_000)],
-            dest,
-            120_000,
-            Some(28_000),
-            Network::Bitcoin,
-        );
+        let (evidence, hashes) =
+            build_valid_tx(vec![(1, 100_000), (2, 50_000)], dest, 120_000, Some(28_000));
         let digest: [u8; 32] = Sha256::digest(&evidence).into();
         let verified = verify_native_transfer(
             &evidence,
@@ -441,19 +483,12 @@ mod tests {
         assert_eq!(verified.change_sats, 28_000);
         assert_eq!(verified.fee_sats, 2_000);
         assert_eq!(verified.input_count, 2);
-        assert!(verified.rbf_enabled);
     }
 
     #[test]
-    fn rejects_sighash_mismatch_dust_and_absurd_fees() {
+    fn rejects_sighash_mismatch_dust_absurd_fees_and_testnet_destinations() {
         let dest = "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr";
-        let (evidence, mut hashes) = build_valid_tx(
-            vec![(1, 0, 100_000)],
-            dest,
-            90_000,
-            Some(8_000),
-            Network::Bitcoin,
-        );
+        let (evidence, mut hashes) = build_valid_tx(vec![(1, 100_000)], dest, 90_000, Some(8_000));
         hashes[0][0] ^= 0xff;
         assert_eq!(
             verify_native_transfer(&evidence, test_pubkey(), dest, 90_000, 2_000, &hashes, None)
@@ -461,14 +496,28 @@ mod tests {
             VerifyError::SighashMismatch(0)
         );
 
+        // Testnet/signet destination must be rejected on mainnet.
+        let tb1 = Address::p2wpkh(
+            &CompressedPublicKey::from_slice(&test_pubkey()).unwrap(),
+            Network::Testnet,
+        )
+        .to_string();
+        let (tb1_ev, tb1_hashes) = build_valid_tx(vec![(1, 100_000)], &tb1, 90_000, Some(8_000));
+        assert!(matches!(
+            verify_native_transfer(
+                &tb1_ev,
+                test_pubkey(),
+                &tb1,
+                90_000,
+                2_000,
+                &tb1_hashes,
+                None
+            ),
+            Err(VerifyError::InvalidDestinationAddress(_))
+        ));
+
         // P2WPKH dust limit is 294 sats; 293 sats change must fail.
-        let (dust_ev, dust_hashes) = build_valid_tx(
-            vec![(1, 0, 100_000)],
-            dest,
-            98_000,
-            Some(293),
-            Network::Bitcoin,
-        );
+        let (dust_ev, dust_hashes) = build_valid_tx(vec![(1, 100_000)], dest, 98_000, Some(293));
         assert!(matches!(
             verify_native_transfer(
                 &dust_ev,
@@ -487,13 +536,8 @@ mod tests {
         ));
 
         // Absurd fee (> 500 sat/vB) must fail.
-        let (high_fee_ev, high_fee_hashes) = build_valid_tx(
-            vec![(1, 0, 500_000)],
-            dest,
-            100_000,
-            Some(100_000),
-            Network::Bitcoin,
-        );
+        let (high_fee_ev, high_fee_hashes) =
+            build_valid_tx(vec![(1, 500_000)], dest, 100_000, Some(100_000));
         assert!(matches!(
             verify_native_transfer(
                 &high_fee_ev,
@@ -509,11 +553,39 @@ mod tests {
     }
 
     #[test]
+    fn rejects_spoofed_prev_tx_value_for_fee_hiding() {
+        let dest = "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr";
+        let signer_pk = CompressedPublicKey::from_slice(&test_pubkey()).unwrap();
+        let change_script = ScriptBuf::new_p2wpkh(&signer_pk.wpubkey_hash());
+
+        // Real inputs: 100,000 + 100,000,000 (1 BTC)
+        let (evidence_bytes, hashes) =
+            build_valid_tx(vec![(1, 100_000), (2, 100_000_000)], dest, 90_000, None);
+        // Attacker swaps prev_tx[1] with a fake 10,000-sat funding tx to hide the 1 BTC fee.
+        let mut evidence: BitcoinTransferEvidence =
+            serde_json::from_slice(&evidence_bytes).unwrap();
+        evidence.prev_txs_hex[1] = serialize_hex(&funding_tx(2, change_script, 10_000));
+        let tampered = serde_json::to_vec(&evidence).unwrap();
+        assert_eq!(
+            verify_native_transfer(
+                &tampered,
+                test_pubkey(),
+                dest,
+                90_000,
+                20_000,
+                &hashes,
+                None
+            )
+            .unwrap_err(),
+            VerifyError::MissingPrevTx(1)
+        );
+    }
+
+    #[test]
     fn allows_32_input_sweep_and_rejects_33_inputs() {
         let dest = "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr";
-        let inputs_32: Vec<(u8, u32, u64)> = (0..32).map(|i| (i as u8 + 1, 0, 10_000)).collect();
-        let (ev32, hashes32) = build_valid_tx(inputs_32, dest, 100_000, None, Network::Bitcoin);
-        // 32 inputs * 10,000 = 320,000; 100,000 dest => 220,000 fee (~99 sat/vB, under 500 sat/vB and under 1M sats!)
+        let inputs_32: Vec<(u32, u64)> = (1..=32).map(|i| (i, 10_000)).collect();
+        let (ev32, hashes32) = build_valid_tx(inputs_32, dest, 100_000, None);
         let verified = verify_native_transfer(
             &ev32,
             test_pubkey(),
@@ -526,8 +598,8 @@ mod tests {
         .unwrap();
         assert_eq!(verified.input_count, 32);
 
-        let inputs_33: Vec<(u8, u32, u64)> = (0..33).map(|i| (i as u8 + 1, 0, 10_000)).collect();
-        let (ev33, hashes33) = build_valid_tx(inputs_33, dest, 100_000, None, Network::Bitcoin);
+        let inputs_33: Vec<(u32, u64)> = (1..=33).map(|i| (i, 10_000)).collect();
+        let (ev33, hashes33) = build_valid_tx(inputs_33, dest, 100_000, None);
         assert_eq!(
             verify_native_transfer(
                 &ev33,
