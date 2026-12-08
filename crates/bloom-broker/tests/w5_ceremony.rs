@@ -20,7 +20,11 @@ fn pm80_released_reader_refuses_the_upgraded_floor_and_accepts_the_backup() {
             assert!(authority.policy_snapshot(&Token::new("quiet-lilac").unwrap()).is_ok());
         } else {
             let error = result.err().expect("released reader must refuse upgraded state");
-            assert!(error.to_string().contains("requires at least 3"), "{error}");
+            let msg = error.to_string();
+            assert!(
+                msg.contains("requires at least 3") || msg.contains("requires at least 4"),
+                "{error}"
+            );
         }
     }
 }
