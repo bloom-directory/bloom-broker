@@ -4153,6 +4153,9 @@ fn custody_result_to_machine(value: &CustodyResult) -> bloom_broker_api::Custody
                             bloom_signer_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1 => {
                                 bloom_broker_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1
                             }
+                            bloom_signer_api::DerivationProfile::Bip84BitcoinSecp256k1V1 => {
+                                bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1
+                            }
                         },
                         path: path.clone(),
                     },
@@ -4260,6 +4263,9 @@ fn key_to_signer(value: &KeyRef) -> bloom_signer_api::KeyRef {
                         }
                         bloom_broker_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1 => {
                             bloom_signer_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1
+                        }
+                        bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1 => {
+                            bloom_signer_api::DerivationProfile::Bip84BitcoinSecp256k1V1
                         }
                     },
                     path: path.clone(),
@@ -12017,7 +12023,7 @@ async fn browser_to_broker_to_signer_registration_keeps_prf_ciphertext_opaque() 
     let summary: serde_json::Value =
         serde_json::from_slice(&summary.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(summary["wallet_id"], "quiet-lilac");
-    assert_eq!(summary["accounts"].as_array().unwrap().len(), 2);
+    assert_eq!(summary["accounts"].as_array().unwrap().len(), 3);
     assert!(
         summary["accounts"]
             .as_array()

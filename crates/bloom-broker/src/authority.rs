@@ -216,7 +216,7 @@ pub struct AuthorizationInput {
     /// Canonical public key of the account named by the approval terms,
     /// resolved from the Signer projection before authorization. Native
     /// Solana claims bind their fee payer to it.
-    pub expected_signer_public_key: Option<[u8; 32]>,
+    pub expected_signer_public_key: Option<Vec<u8>>,
     pub reserved_at_ms: u64,
     pub observed_utc_ms: Option<u64>,
     pub monotonic_anchor_ns: u64,
@@ -264,7 +264,7 @@ pub trait AssuranceVerifier: Send + Sync {
         &self,
         _claim: &SystemUseClaim,
         _evidence: Option<&[u8]>,
-        _expected_signer: Option<&[u8; 32]>,
+        _expected_signer: Option<&[u8]>,
     ) -> Result<(), String> {
         Err("verifier does not accept native system claims".to_owned())
     }
@@ -370,7 +370,7 @@ impl AssuranceRegistry {
         &self,
         claim: &SystemUseClaim,
         evidence: Option<&[u8]>,
-        expected_signer: Option<&[u8; 32]>,
+        expected_signer: Option<&[u8]>,
     ) -> Result<Option<VerifierCapability>, AuthorityError> {
         match &claim.claim_assurance {
             ClaimAssurance::MachineAsserted => Ok(None),
@@ -2988,15 +2988,18 @@ impl BrokerAuthority {
             .verify_system(
                 claim,
                 evidence.as_deref(),
-                input.expected_signer_public_key.as_ref(),
+                input.expected_signer_public_key.as_deref(),
             )?
             .ok_or_else(|| {
                 denied(
                     "ASSURANCE_CONTRACT_INCOMPLETE",
-                    "native Solana system operation was not proof verified",
+                    "native system operation was not proof verified",
                 )
             })?;
-        if !establishes_system_authority_fields(&capability) {
+        if !establishes_system_authority_fields(
+            claim.chain_context.chain_family.as_str(),
+            &capability,
+        ) {
             return Err(denied(
                 "ASSURANCE_CONTRACT_INCOMPLETE",
                 "system verifier does not establish every semantic transfer field",
@@ -3719,6 +3722,9 @@ fn committed_path_number(profile: bloom_broker_api::DerivationProfile, path: &st
         bloom_broker_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1 => {
             path.strip_prefix("m/44'/501'/")?.strip_suffix("'/0'")?
         }
+        bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1 => {
+            path.strip_prefix("m/84'/0'/")?.strip_suffix("'/0/0")?
+        }
     };
     digits.parse::<u32>().ok()
 }
@@ -3731,7 +3737,11 @@ fn path_matches_committed_account(
     let account = match (committed_account, profile) {
         (Some(account), _) => Some(account),
         (None, bloom_broker_api::DerivationProfile::Bip44EvmSecp256k1V1) => Some(0),
-        (None, bloom_broker_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1) => None,
+        (
+            None,
+            bloom_broker_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1
+            | bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1,
+        ) => None,
     };
     let template = profile.path_template();
     let expected: Vec<&str> = template.split('/').collect();
@@ -4107,18 +4117,30 @@ fn establishes_authority_fields(capability: &VerifierCapability) -> bool {
     })
 }
 
-fn establishes_system_authority_fields(capability: &VerifierCapability) -> bool {
-    const REQUIRED: [&str; 4] = [
-        "payload_digest",
-        "declared_debits",
-        "declared_destinations",
-        "recent_blockhash",
-    ];
-    REQUIRED.iter().all(|required| {
+fn establishes_system_authority_fields(
+    chain_family: &str,
+    capability: &VerifierCapability,
+) -> bool {
+    let required: &[&str] = match chain_family {
+        "bitcoin" => &[
+            "payload_digest",
+            "declared_debits",
+            "declared_destinations",
+            "ordered_hashes",
+            "declared_fee",
+        ],
+        _ => &[
+            "payload_digest",
+            "declared_debits",
+            "declared_destinations",
+            "recent_blockhash",
+        ],
+    };
+    required.iter().all(|field_name| {
         capability
             .established_fields
             .iter()
-            .any(|field| field.as_str() == *required)
+            .any(|field| field.as_str() == *field_name)
     })
 }
 

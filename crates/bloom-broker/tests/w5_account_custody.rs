@@ -862,10 +862,10 @@ async fn account_allocate_retire_replay_cancel_restart_over_real_transport() {
     let wallet_id = Token::new("quiet-lilac").unwrap();
 
     // Registration with no explicit seed profile selects bip39 and allocates
-    // both canonical account-number-zero children.
+    // all three canonical account-number-zero children (EVM, Bitcoin, Solana).
     let (registration, _) =
         register_bip39_wallet(&mut stack, &wallet_id, &authenticator, None).await;
-    assert_eq!(registration.public_key_refs.len(), 2);
+    assert_eq!(registration.public_key_refs.len(), 3);
     assert!(registration.public_key_refs.iter().all(|key_ref| matches!(
         key_ref.derivation,
         Some(bloom_broker_api::DerivationRef::Bip39Multicurve { .. })
@@ -874,7 +874,24 @@ async fn account_allocate_retire_replay_cancel_restart_over_real_transport() {
     let public = wallet_public(&stack, &wallet_id).await;
     let accounts = wallet_accounts(&stack, &wallet_id).await;
     assert_eq!(accounts.seed_profile, WalletSeedProfile::Bip39MulticurveV1);
-    assert_eq!(accounts.accounts.len(), 2);
+    assert_eq!(accounts.accounts.len(), 3);
+    let initial_bitcoin = accounts
+        .accounts
+        .iter()
+        .find(|account| account.derivation_profile == DerivationProfile::Bip84BitcoinSecp256k1V1)
+        .unwrap();
+    assert_eq!(initial_bitcoin.path, "m/84'/0'/0'/0/0");
+    let initial_bitcoin_projection = &initial_bitcoin.chain_projections[0];
+    assert_eq!(initial_bitcoin_projection.chain_family.as_str(), "bitcoin");
+    assert_eq!(
+        initial_bitcoin_projection.address_encoding,
+        AddressEncoding::Bech32
+    );
+    assert!(initial_bitcoin_projection.address.starts_with("bc1q"));
+    assert_eq!(
+        initial_bitcoin_projection.caip2,
+        "bip122:000000000019d6689c085ae165831e93"
+    );
     let initial = accounts
         .accounts
         .iter()
@@ -946,7 +963,7 @@ async fn account_allocate_retire_replay_cancel_restart_over_real_transport() {
     );
 
     let accounts_after = wallet_accounts(&stack, &wallet_id).await;
-    assert_eq!(accounts_after.accounts.len(), 3);
+    assert_eq!(accounts_after.accounts.len(), 4);
     let allocated_solana_ref = allocate_result
         .public_key_refs
         .iter()
@@ -1010,7 +1027,7 @@ async fn account_allocate_retire_replay_cancel_restart_over_real_transport() {
     assert_ne!(cancelled.state, CeremonyState::Succeeded);
     assert_eq!(
         wallet_accounts(&stack, &wallet_id).await.accounts.len(),
-        3,
+        4,
         "a cancelled allocation must not add an account"
     );
 
@@ -1076,7 +1093,7 @@ async fn account_allocate_retire_replay_cancel_restart_over_real_transport() {
     let accounts_after_retire = wallet_accounts(&restarted, &wallet_id).await;
     assert_eq!(
         accounts_after_retire.accounts.len(),
-        2,
+        3,
         "retired accounts leave the projection"
     );
     assert!(
@@ -1266,7 +1283,7 @@ async fn two_passkeys_and_recovery_unlock_the_same_bip39_root_over_real_transpor
     let (registration, registration_contribution) =
         register_bip39_wallet(&mut stack, &wallet_id, &passkey_a, Some(&output_recipient)).await;
     let initial_accounts = wallet_accounts(&stack, &wallet_id).await;
-    assert_eq!(initial_accounts.accounts.len(), 2);
+    assert_eq!(initial_accounts.accounts.len(), 3);
     let initial_evm = initial_accounts
         .accounts
         .iter()
@@ -1583,7 +1600,7 @@ async fn two_passkeys_and_recovery_unlock_the_same_bip39_root_over_real_transpor
     // profile, and the passkey-A-registered EVM child is untouched.
     let accounts = wallet_accounts(&stack, &wallet_id).await;
     assert_eq!(accounts.seed_profile, WalletSeedProfile::Bip39MulticurveV1);
-    assert_eq!(accounts.accounts.len(), 4);
+    assert_eq!(accounts.accounts.len(), 5);
     assert!(accounts.accounts.contains(&initial_evm));
 
     // Restart both services from disk: byte-identical projection.
@@ -2091,6 +2108,9 @@ fn signing_request(
                         }
                         DerivationProfile::Bip44SolanaSlip10Ed25519V1 => {
                             bloom_signer_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1
+                        }
+                        DerivationProfile::Bip84BitcoinSecp256k1V1 => {
+                            bloom_signer_api::DerivationProfile::Bip84BitcoinSecp256k1V1
                         }
                     },
                     path: path.clone(),
@@ -2656,7 +2676,7 @@ async fn restored_wallet_signs_from_restored_derived_account_over_real_transport
     let mut restored =
         account_stack_with_backup(directory.path(), "s2", Some(&backup), CEREMONY_TTL_MS).await;
     let accounts = wallet_accounts(&restored, &wallet_id).await;
-    assert_eq!(accounts.accounts.len(), 3);
+    assert_eq!(accounts.accounts.len(), 4);
     let evm_projection = accounts
         .accounts
         .iter()
@@ -2709,6 +2729,9 @@ async fn restored_wallet_signs_from_restored_derived_account_over_real_transport
                         }
                         DerivationProfile::Bip44SolanaSlip10Ed25519V1 => {
                             bloom_signer_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1
+                        }
+                        DerivationProfile::Bip84BitcoinSecp256k1V1 => {
+                            bloom_signer_api::DerivationProfile::Bip84BitcoinSecp256k1V1
                         }
                     },
                     path: path.clone(),

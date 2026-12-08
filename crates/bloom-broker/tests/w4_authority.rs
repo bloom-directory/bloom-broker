@@ -3158,7 +3158,7 @@ fn solana_input(
     expected_signer_public_key: Option<[u8; 32]>,
 ) -> AuthorizationInput {
     let mut input = AuthorizationInput {
-        expected_signer_public_key,
+        expected_signer_public_key: expected_signer_public_key.map(|key| key.to_vec()),
         request: MachineSignRequest {
             operation_id,
             operation_digest: digest(5),

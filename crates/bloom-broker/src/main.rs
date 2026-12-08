@@ -2394,7 +2394,10 @@ fn verifying_key(encoded: &str) -> Result<VerifyingKey, ProtocolError> {
 
 fn compiled_assurance_registry()
 -> Result<AssuranceRegistry, bloom_broker::authority::AuthorityError> {
-    AssuranceRegistry::compiled(vec![SolanaSystemTransferVerifier::compiled()])
+    AssuranceRegistry::compiled(vec![
+        SolanaSystemTransferVerifier::compiled(),
+        bloom_broker::assurance_verifiers::BitcoinSystemTransferVerifier::compiled(),
+    ])
 }
 
 /// While the relay answers "not ready yet" (its serving DNS is still being
@@ -2740,15 +2743,17 @@ mod startup_failure_tests {
     #[test]
     fn production_registry_contains_the_digest_pinned_solana_verifier() {
         let capabilities = compiled_assurance_registry().unwrap().capabilities();
-        assert_eq!(capabilities.len(), 1);
-        assert_eq!(
-            capabilities[0].verifier_id.as_str(),
-            bloom_broker_api::SOLANA_SYSTEM_TRANSFER_VERIFIER_ID
-        );
-        assert_eq!(
-            capabilities[0].artifact_digest.to_bytes(),
-            bloom_broker_api::SOLANA_SYSTEM_TRANSFER_VERIFIER_DIGEST_BYTES
-        );
+        assert_eq!(capabilities.len(), 2);
+        assert!(capabilities.iter().any(|cap| {
+            cap.verifier_id.as_str() == bloom_broker_api::SOLANA_SYSTEM_TRANSFER_VERIFIER_ID
+                && cap.artifact_digest.to_bytes()
+                    == bloom_broker_api::SOLANA_SYSTEM_TRANSFER_VERIFIER_DIGEST_BYTES
+        }));
+        assert!(capabilities.iter().any(|cap| {
+            cap.verifier_id.as_str() == bloom_broker_api::BITCOIN_SYSTEM_TRANSFER_VERIFIER_ID
+                && cap.artifact_digest.to_bytes()
+                    == bloom_broker_api::BITCOIN_SYSTEM_TRANSFER_VERIFIER_DIGEST_BYTES
+        }));
     }
 
     #[test]

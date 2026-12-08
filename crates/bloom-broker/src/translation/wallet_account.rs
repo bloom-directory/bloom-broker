@@ -88,6 +88,9 @@ pub(crate) fn derivation_profile_to_signer(
         north::DerivationProfile::Bip44SolanaSlip10Ed25519V1 => {
             south::DerivationProfile::Bip44SolanaSlip10Ed25519V1
         }
+        north::DerivationProfile::Bip84BitcoinSecp256k1V1 => {
+            south::DerivationProfile::Bip84BitcoinSecp256k1V1
+        }
     }
 }
 
@@ -100,6 +103,9 @@ pub(crate) fn derivation_profile_to_machine(
         }
         south::DerivationProfile::Bip44SolanaSlip10Ed25519V1 => {
             north::DerivationProfile::Bip44SolanaSlip10Ed25519V1
+        }
+        south::DerivationProfile::Bip84BitcoinSecp256k1V1 => {
+            north::DerivationProfile::Bip84BitcoinSecp256k1V1
         }
     }
 }
@@ -164,6 +170,27 @@ fn derive_solana_address(spki: &[u8]) -> Result<String, north::ProtocolError> {
     Ok(bs58::encode(key).into_string())
 }
 
+/// Compress a canonical secp256k1 SPKI DER public key to 33-byte SEC1 form.
+pub(crate) fn secp256k1_compressed_point(spki: &[u8]) -> Result<[u8; 33], north::ProtocolError> {
+    let uncompressed = secp256k1_uncompressed_point(spki)?;
+    let mut compressed = [0u8; 33];
+    compressed[0] = if uncompressed[64] & 1 == 0 {
+        0x02
+    } else {
+        0x03
+    };
+    compressed[1..33].copy_from_slice(&uncompressed[1..33]);
+    Ok(compressed)
+}
+
+/// Bitcoin Native SegWit (BIP-84 P2WPKH) mainnet address (`bc1q...`).
+fn derive_bitcoin_address(spki: &[u8]) -> Result<String, north::ProtocolError> {
+    let compressed = secp256k1_compressed_point(spki)?;
+    let pk = bitcoin::CompressedPublicKey::from_slice(&compressed)
+        .map_err(|_| invalid("public key is not a valid compressed secp256k1 point"))?;
+    Ok(bitcoin::Address::p2wpkh(&pk, bitcoin::Network::Bitcoin).to_string())
+}
+
 /// Recompute an address and encoding for a derivation profile from the
 /// canonical public-key bytes.
 fn recompute_address(
@@ -178,6 +205,10 @@ fn recompute_address(
         south::DerivationProfile::Bip44SolanaSlip10Ed25519V1 => Ok((
             derive_solana_address(canonical_public_key)?,
             north::AddressEncoding::Base58,
+        )),
+        south::DerivationProfile::Bip84BitcoinSecp256k1V1 => Ok((
+            derive_bitcoin_address(canonical_public_key)?,
+            north::AddressEncoding::Bech32,
         )),
     }
 }
@@ -320,7 +351,7 @@ pub(crate) fn wallet_accounts_to_machine(
 /// The production chain projection targets. EVM mainnet and Solana mainnet
 /// are the only configured families for `bip39-multicurve-v1`; a descriptor
 /// of any other profile fails closed at projection time.
-pub(crate) fn production_chain_targets() -> [ChainProjectionTarget<'static>; 2] {
+pub(crate) fn production_chain_targets() -> [ChainProjectionTarget<'static>; 3] {
     [
         ChainProjectionTarget {
             chain_family: north::Token::new("evm").expect("static token"),
@@ -331,6 +362,11 @@ pub(crate) fn production_chain_targets() -> [ChainProjectionTarget<'static>; 2] 
             chain_family: north::Token::new("solana").expect("static token"),
             caip2: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
             accepted_profile: south::DerivationProfile::Bip44SolanaSlip10Ed25519V1,
+        },
+        ChainProjectionTarget {
+            chain_family: north::Token::new("bitcoin").expect("static token"),
+            caip2: "bip122:000000000019d6689c085ae165831e93",
+            accepted_profile: south::DerivationProfile::Bip84BitcoinSecp256k1V1,
         },
     ]
 }

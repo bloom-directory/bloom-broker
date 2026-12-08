@@ -13,11 +13,13 @@ axum.workspace = true
 axum-server.workspace = true
 alloy = { version = "2.0.5", default-features = false, features = ["std", "consensus", "rlp"] }
 alloy-dyn-abi = { workspace = true, features = ["eip712"] }
+bloom-bitcoin-verify.workspace = true
 bloom-broker-api = { path = "../bloom-broker-api" }
 bloom-evm-clear-signing.workspace = true
 bloom-signer-api.workspace = true
 bloom-solana-verify.workspace = true
 bloom-solana-clear-signing.workspace = true
+bitcoin.workspace = true
 bloom-relay-client.workspace = true
 bloom-relay-protocol.workspace = true
 bloom-platform-containment.workspace = true
@@ -60,7 +62,7 @@ bloom-relay-admin-client.workspace = true
 # The socket-activation regression hands a real descriptor to a child process
 # between fork and exec, which needs dup2/fcntl directly.
 libc = "0.2"
-bloom-signer = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce" }
+bloom-signer = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "b086927ddb6df9db87b12b8ff8a891465f25c8fb" }
 bloom-signer-vectors.workspace = true
 futures = "0.3"
 http-body-util = "0.1"

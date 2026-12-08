@@ -5549,6 +5549,9 @@ pub(crate) fn native_asset_metadata(chain: &str, asset: &str) -> Option<(u8, &'s
     match (chain, asset) {
         ("hyperliquid", "usdc") => Some((6, "USDC")),
         ("solana", "native") | ("solana-mainnet", "native") => Some((9, "SOL")),
+        ("bitcoin", "native") | ("bitcoin-signet", "native") | ("bitcoin-regtest", "native") => {
+            Some((8, "BTC"))
+        }
         ("ethereum", "native")
         | ("optimism", "native")
         | ("base", "native")

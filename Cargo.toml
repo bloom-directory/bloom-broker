@@ -6,6 +6,7 @@ members = [
   "crates/bloom-broker-debug-driver",
   "crates/bloom-solana-verify",
   "crates/bloom-solana-clear-signing",
+  "crates/bloom-bitcoin-verify",
 ]
 resolver = "2"
 
@@ -17,8 +18,9 @@ license = "MIT"
 
 [workspace.dependencies]
 bloom-rpc-wire = { git = "https://github.com/bloom-directory/bloom-service-runtime.git", rev = "49fbea461b9a58889b8b08be0c0c851f31fdafd2" }
-bloom-signer-api = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce" }
-bloom-signer-vectors = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce" }
+bloom-signer-api = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "b086927ddb6df9db87b12b8ff8a891465f25c8fb" }
+bloom-signer-vectors = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "b086927ddb6df9db87b12b8ff8a891465f25c8fb" }
+bloom-bitcoin-verify = { path = "crates/bloom-bitcoin-verify" }
 bloom-solana-verify = { path = "crates/bloom-solana-verify" }
 bloom-solana-clear-signing = { path = "crates/bloom-solana-clear-signing" }
 bloom-relay-client = { git = "https://github.com/bloom-directory/bloom-relay.git", rev = "8464a60bad159d1336e3c2df303d4a5f7114eec2" }
@@ -31,6 +33,7 @@ alloy-dyn-abi = "1.7.3"
 alloy-json-abi = "1.7.3"
 alloy-primitives = "1.7.3"
 bech32 = "0.11"
+bitcoin = { version = "0.32", default-features = false, features = ["std", "secp-recovery"] }
 bs58 = "0.5"
 bloom-triad-local-transport = { git = "https://github.com/bloom-directory/bloom-service-runtime.git", rev = "49fbea461b9a58889b8b08be0c0c851f31fdafd2" }
 bloom-audit-checkpoint = { git = "https://github.com/bloom-directory/bloom-service-runtime.git", rev = "49fbea461b9a58889b8b08be0c0c851f31fdafd2" }

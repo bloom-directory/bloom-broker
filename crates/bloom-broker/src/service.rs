@@ -1920,10 +1920,7 @@ impl BrokerRpcService {
     async fn resolve_terms_signer_public_key(
         &self,
         terms: &bloom_broker_api::SealedApprovalTerms,
-    ) -> Result<Option<[u8; 32]>, ProtocolError> {
-        if terms.key_ref.key_spec != bloom_broker_api::KeySpec::Ed25519 {
-            return Ok(None);
-        }
+    ) -> Result<Option<Vec<u8>>, ProtocolError> {
         let accounts = self.wallet_accounts(terms.wallet_id.clone()).await?;
         let Some(account) = accounts
             .accounts
@@ -1932,20 +1929,30 @@ impl BrokerRpcService {
         else {
             return Ok(None);
         };
-        if account.public_key_encoding != bloom_broker_api::PublicKeyEncoding::Ed25519SpkiDer {
-            return Ok(None);
-        }
-        // Canonical Ed25519 SPKI DER: a fixed 12-byte prefix then the raw key.
-        const ED25519_SPKI_PREFIX: [u8; 12] = [
-            0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
-        ];
         let spki = account.canonical_public_key.decode();
-        if spki.len() != 44 || spki[..ED25519_SPKI_PREFIX.len()] != ED25519_SPKI_PREFIX {
-            return Ok(None);
+        match (terms.key_ref.key_spec, account.public_key_encoding) {
+            (
+                bloom_broker_api::KeySpec::Ed25519,
+                bloom_broker_api::PublicKeyEncoding::Ed25519SpkiDer,
+            ) => {
+                // Canonical Ed25519 SPKI DER: a fixed 12-byte prefix then the raw key.
+                const ED25519_SPKI_PREFIX: [u8; 12] = [
+                    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+                ];
+                if spki.len() != 44 || spki[..ED25519_SPKI_PREFIX.len()] != ED25519_SPKI_PREFIX {
+                    return Ok(None);
+                }
+                Ok(Some(spki[ED25519_SPKI_PREFIX.len()..].to_vec()))
+            }
+            (
+                bloom_broker_api::KeySpec::Secp256k1,
+                bloom_broker_api::PublicKeyEncoding::Secp256k1SpkiDer,
+            ) => match crate::translation::wallet_account::secp256k1_compressed_point(&spki) {
+                Ok(compressed) => Ok(Some(compressed.to_vec())),
+                Err(_) => Ok(None),
+            },
+            _ => Ok(None),
         }
-        let mut key = [0_u8; 32];
-        key.copy_from_slice(&spki[ED25519_SPKI_PREFIX.len()..]);
-        Ok(Some(key))
     }
 
     async fn reconcile_wallet(&self, wallet_id: &Token) -> Result<(), ProtocolError> {
