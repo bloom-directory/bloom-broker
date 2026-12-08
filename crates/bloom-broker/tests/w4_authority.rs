@@ -4787,6 +4787,16 @@ fn bitcoin_system_transfer_authorizes_through_broker_and_blocks_unclaimed_bitcoi
             proof_digest: evidence_digest,
         },
     };
+    // 0. Preparing an approval for a Bitcoin BIP-84 key without an approved claim must fail.
+    let err = harness
+        .authority
+        .prepare_approval_with_claim(&terms, &digest(91), None)
+        .unwrap_err();
+    assert!(
+        format!("{err:?}").contains("ASSURANCE_CONTRACT_INCOMPLETE"),
+        "expected ASSURANCE_CONTRACT_INCOMPLETE on claimless prepare, got {err:?}"
+    );
+
     harness.activate_with_system_claim(&terms, &signed_provenance, &claim);
 
     // 1. Unclaimed signing with a Bitcoin BIP-84 key must be rejected.

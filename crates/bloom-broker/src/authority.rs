@@ -1706,6 +1706,23 @@ impl BrokerAuthority {
             .map_err(|error| denied("APPROVAL_INVALID", error.to_string()))?;
         self.validate_scoped_key_terms(terms)?;
         self.ensure_key_not_stopped(terms)?;
+        let is_bitcoin_key = matches!(
+            terms.key_ref.derivation,
+            Some(bloom_broker_api::DerivationRef::Bip39Multicurve {
+                profile: bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1,
+                ..
+            })
+        );
+        if is_bitcoin_key
+            && (!matches!(&terms.selector, ApprovalSelector::Exact { .. })
+                || approved_claim_digest.is_none()
+                || !matches!(&terms.subject, ApprovalSubject::System { .. }))
+        {
+            return Err(denied(
+                "ASSURANCE_CONTRACT_INCOMPLETE",
+                "Bitcoin BIP-84 keys require an exact approval with a proof-verified Bitcoin system claim",
+            ));
+        }
         let (snapshot, policy) = self.current_policy(&terms.wallet_id)?;
         ensure_policy_signing_enabled(&policy)?;
         let approval_id = terms

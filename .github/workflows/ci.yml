@@ -57,7 +57,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: 4885a77f7741f63aa04b131d091039716b14dffc
+          ref: 0b885a335df041faf977f36f908916ba092274b7
           path: released-policy-fixture
           fetch-depth: 0
       - name: Install Rust toolchain

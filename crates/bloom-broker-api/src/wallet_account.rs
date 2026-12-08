@@ -123,7 +123,7 @@ const CAIP2_MAX_BYTES: usize = 64;
 const CAIP10_MAX_BYTES: usize = 128;
 const ADDRESS_MAX_BYTES: usize = 128;
 const CHAIN_PROJECTION_MAX_COUNT: usize = 16;
-const ACCOUNT_MAX_COUNT: usize = 256;
+const ACCOUNT_MAX_COUNT: usize = 384;
 
 /// One chain projection of a derived account. `caip2` names the chain (for
 /// example `eip155:1` or `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`), `caip10`
