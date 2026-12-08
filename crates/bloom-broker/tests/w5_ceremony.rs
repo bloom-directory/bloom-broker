@@ -342,7 +342,7 @@ async fn released_legacy_policy_migrates_through_the_real_signer_boundary() {
                 .unwrap()
                 .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
                 .unwrap(),
-            3
+            4
         );
         committed.committed
     };
@@ -10826,7 +10826,7 @@ fn schema1_release_state_migrates_pending_and_preserves_completed_receipt() {
         migrated_store
             .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        3
+        4
     );
     let completed_jcs_after: String = migrated_store
         .query_row(

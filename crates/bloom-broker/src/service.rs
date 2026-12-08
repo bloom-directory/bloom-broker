@@ -859,6 +859,16 @@ impl BrokerRpcService {
             ));
         }
         self.reconcile_wallet(&request.terms.wallet_id).await?;
+        if let Some(claim) = request.system_use_claim.as_ref() {
+            self.authority
+                .check_system_claim_destinations(
+                    &request.terms.wallet_id,
+                    request.terms.policy_version.clone(),
+                    &request.terms.policy_digest,
+                    claim,
+                )
+                .map_err(authority_error)?;
+        }
         let mut context = ReviewManifestContext::default();
         let native_evm =
             crate::evm_review::subject_is_native_evm_transaction(&request.terms.subject);

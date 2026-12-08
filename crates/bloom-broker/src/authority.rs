@@ -37,7 +37,7 @@ const APPROVAL_TOMBSTONE_DOMAIN: &[u8] = b"bloom-approval-tombstone/v1";
 const WALLET_TOMBSTONE_DOMAIN: &[u8] = b"bloom-wallet-tombstone/v1";
 const POLICY_AUTHORITY_DIFF_DOMAIN: &[u8] = b"bloom-policy-authority-diff/v1";
 const SIGN_OPERATION_DOMAIN: &[u8] = b"bloom-sign-operation/v1";
-pub const BROKER_STATE_VERSION: i64 = 3;
+pub const BROKER_STATE_VERSION: i64 = 4;
 
 #[derive(Serialize)]
 struct MachineSignOperationIdentity {
@@ -2989,10 +2989,12 @@ impl BrokerAuthority {
                     || payloads.len() > 32
                     || payload_digests.len() != payloads.len()
                     || claim.crypto_suite != CryptoSuite::Secp256k1Sha256Recoverable
+                    || claim.chain_context.genesis_hash
+                        != bloom_bitcoin_verify::BITCOIN_MAINNET_GENESIS_HASH
                 {
                     return Err(denied(
                         "SYSTEM_CLAIM_MISMATCH",
-                        "Bitcoin system claim requires 1..=32 payloads and Secp256k1Sha256Recoverable",
+                        "Bitcoin system claim requires 1..=32 payloads, Secp256k1Sha256Recoverable, and Bitcoin mainnet genesis hash",
                     ));
                 }
             }
@@ -3008,7 +3010,7 @@ impl BrokerAuthority {
         {
             return Err(denied(
                 "ASSURANCE_TOO_WEAK",
-                "native Solana system operations require proof-verified assurance",
+                "native system operations require proof-verified assurance",
             ));
         }
         if !policy.required_verifiers.is_empty()
@@ -3050,6 +3052,37 @@ impl BrokerAuthority {
             ));
         }
         if let Some(declared) = destination_outside_policy(policy, &claim.declared_destinations) {
+            return Err(denied(
+                "DESTINATION_NOT_ALLOWED",
+                destination_policy_violation(
+                    "system claim",
+                    declared,
+                    &policy.allowed_destinations,
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Reject system-claim destinations outside wallet policy before starting
+    /// an owner passkey ceremony. The sign-time check remains enforced too.
+    pub fn check_system_claim_destinations(
+        &self,
+        wallet_id: &Token,
+        policy_version: bloom_broker_api::DecimalU64,
+        policy_digest: &Digest32,
+        claim: &SystemUseClaim,
+    ) -> Result<(), AuthorityError> {
+        let snapshot = self.policy_snapshot(wallet_id)?;
+        if snapshot.version != policy_version || &snapshot.policy_digest != policy_digest {
+            return Err(denied(
+                "POLICY_SNAPSHOT_MISMATCH",
+                "approval is not bound to Broker's verified current policy",
+            ));
+        }
+        let policy: CanonicalWalletPolicy =
+            serde_json::from_slice(&snapshot.canonical_policy.decode()).map_err(storage)?;
+        if let Some(declared) = destination_outside_policy(&policy, &claim.declared_destinations) {
             return Err(denied(
                 "DESTINATION_NOT_ALLOWED",
                 destination_policy_violation(

@@ -322,6 +322,10 @@ function chainLabel(chain, ctx) {
     return ctx?.genesis_hash === "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
       ? "Solana mainnet" : "Solana";
   }
+  if (chain === "bitcoin") {
+    return ctx?.genesis_hash === "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+      ? "Bitcoin mainnet" : "Bitcoin";
+  }
   return {ethereum: "Ethereum", mainnet: "Ethereum", base: "Base", arbitrum: "Arbitrum",
     optimism: "Optimism", polygon: "Polygon", "evm-56": "BNB Chain", "evm-100": "Gnosis",
     "evm-43114": "Avalanche", "evm-999": "HyperEVM", "evm-59144": "Linea", "evm-4663": "Robinhood",
@@ -333,6 +337,9 @@ function addressExplorer(chainId, address) {
   // devnet or local address never links to mainnet.
   if (chainId === "solana-mainnet" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
     return {name: "solscan.io", url: `https://solscan.io/account/${address}`};
+  }
+  if (chainId === "bitcoin-mainnet" && /^bc1[a-z0-9]{14,74}$/i.test(address)) {
+    return {name: "mempool.space", url: `https://mempool.space/address/${address}`};
   }
   if (!/^0x[0-9a-fA-F]{40}$/.test(address)) return null;
   // Etherscan public chainlist snapshot, 2026-09-22: https://api.etherscan.io/v2/chainlist
@@ -1263,12 +1270,14 @@ function describeTransfer(manifest) {
   // asset card, sender → recipient, fee. The claim carries no sender
   // address, so the sender row names the signing account only.
   if (isTransfer && amounts.length === 1 && to.length === 1) {
-    const native = chain === "solana" ? "solana" : "token";
+    const native = chain === "solana" ? "solana" : chain === "bitcoin" ? "bitcoin" : "token";
+    const nativeTitle = native === "solana" ? "Solana" : native === "bitcoin" ? "Bitcoin" : debits[0].asset.asset;
+    const chainId = network === "Solana mainnet" ? "solana-mainnet" : network === "Bitcoin mainnet" ? "bitcoin-mainnet" : chain;
     return {intent: {action: "send", eyebrow: "Native transfer", heading: `Send ${amounts[0]}`, detail: ""},
       sentence: "", facts, willVerify,
-      chainId: network === "Solana mainnet" ? "solana-mainnet" : chain,
+      chainId,
       parties: [{role: "source", value: ""}, {role: "recipient", label: "Recipient", value: to[0]}],
-      sendAsset: {native, title: native === "solana" ? "Solana" : debits[0].asset.asset, amount: amounts[0], amountLabel: "Amount", tone: "outgoing"},
+      sendAsset: {native, title: nativeTitle, amount: amounts[0], amountLabel: "Amount", tone: "outgoing"},
       fee: feeDisplay ? {native, amount: feeDisplay} : null,
       networkIdentity: network, networkIcon: native};
   }
@@ -1283,6 +1292,7 @@ function describeKey(ref) {
   let m;
   if ((m = path.match(/^m\/44'\/501'\/(\d+)'/))) account = `Solana account ${m[1]} (${path})`;
   else if ((m = path.match(/^m\/44'\/60'\/(\d+)'\/0\/(\d+)/))) account = `EVM account ${m[2]} (${path})`;
+  else if ((m = path.match(/^m\/84'\/0'\/(\d+)'/))) account = `Bitcoin account ${m[1]} (${path})`;
   else if (path) account = path;
   else if (ref.key_spec) account = `${ref.key_spec} key ${shortDigest(ref.public_key_fingerprint || ref.locator || "")}`;
   return {wallet, account};
