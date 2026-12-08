@@ -2250,7 +2250,7 @@ async fn pump_review_binds_real_signer_to_the_reviewed_transaction() {
     let route = "trade/pump-review/0/buy.json";
     let class = Token::new("pumpfun.buy").unwrap();
 
-    let provenance = authorize_fixture_petal(
+    let mut provenance = authorize_fixture_petal(
         &mut stack,
         &authenticator,
         &wallet_id,
@@ -2259,6 +2259,19 @@ async fn pump_review_binds_real_signer_to_the_reviewed_transaction() {
         &class,
     )
     .await;
+    provenance.operation_classes[0].fee_asset = Some(bloom_broker_api::ProvenanceFeeAsset {
+        chain: Token::new("solana").unwrap(),
+        asset: "native".into(),
+    });
+    {
+        use ed25519_dalek::Signer as _;
+        provenance.installer_signature = Base64UrlBytes::from_bytes(&[]);
+        let mut signed = PROVENANCE_RECORD_SIGNATURE_DOMAIN.to_vec();
+        signed.extend(serde_jcs::to_vec(&provenance).unwrap());
+        provenance.installer_signature =
+            Base64UrlBytes::from_bytes(&SigningKey::from_bytes(&[5; 32]).sign(&signed).to_bytes());
+    }
+    stack.authority.install_provenance(&provenance).unwrap();
 
     let accounts = wallet_accounts(&stack, &wallet_id).await;
     let account = accounts
@@ -2301,7 +2314,15 @@ async fn pump_review_binds_real_signer_to_the_reviewed_transaction() {
         route_grants: vec![],
         required_claim_assurance: ClaimAssuranceLevel::MachineAsserted,
     };
-    let claim = |payload: &[u8]| {
+    terms.limits.value_limits = vec![bloom_broker_api::ValueLimit {
+        asset: bloom_broker_api::AssetId {
+            chain: Token::new("solana").unwrap(),
+            asset: "native".into(),
+        },
+        lifetime: bloom_broker_api::DecimalU256::parse("10000000").unwrap(),
+        rolling_windows: vec![],
+    }];
+    let claim = |payload: &[u8], fee_lamports: u64| {
         let mut hash = Sha256::new();
         hash.update(b"bloom.petal.payload-batch.v1\0");
         hash.update(1u64.to_be_bytes());
@@ -2316,7 +2337,11 @@ async fn pump_review_binds_real_signer_to_the_reviewed_transaction() {
             ordered_hashes: vec![Digest32::from_bytes(Sha256::digest(payload).into())],
             declared_debits: vec![],
             declared_destinations: vec![],
-            declared_fee: DeclaredFee::None,
+            declared_fee: DeclaredFee::Fee {
+                chain: Token::new("solana").unwrap(),
+                asset: "native".into(),
+                amount: bloom_broker_api::DecimalU256::parse(fee_lamports.to_string()).unwrap(),
+            },
             nonce: RequestNonce::from_bytes([4; 16]),
             claim_assurance: ClaimAssurance::MachineAsserted,
         }
@@ -2326,7 +2351,7 @@ async fn pump_review_binds_real_signer_to_the_reviewed_transaction() {
         &authenticator,
         &terms,
         3,
-        Some(&claim(&bytes)),
+        Some(&claim(&bytes, 1_005_000)),
         Some(&bytes),
     )
     .await;
@@ -2347,7 +2372,7 @@ async fn pump_review_binds_real_signer_to_the_reviewed_transaction() {
     let bad_request = signing_request(
         &terms,
         &changed,
-        Some(claim(&changed)),
+        Some(claim(&changed, 1_005_000)),
         stack.next_operation(),
     );
     let rejected = MachineBrokerService::dispatch(
@@ -2363,10 +2388,27 @@ async fn pump_review_binds_real_signer_to_the_reviewed_transaction() {
 
     message.message.recent_blockhash = [0x55; 32];
     let refreshed = message.serialize();
+    let underdeclared = signing_request(
+        &terms,
+        &refreshed,
+        Some(claim(&refreshed, 1)),
+        stack.next_operation(),
+    );
+    let rejected = MachineBrokerService::dispatch(
+        stack.broker.as_ref(),
+        MachineBrokerRequest::SigningSign(underdeclared),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        rejected.code,
+        bloom_broker_api::ProtocolErrorCode::SelectorMismatch
+    );
+
     let request = signing_request(
         &terms,
         &refreshed,
-        Some(claim(&refreshed)),
+        Some(claim(&refreshed, 1_005_000)),
         stack.next_operation(),
     );
     let result = match MachineBrokerService::dispatch(
@@ -2402,7 +2444,7 @@ async fn pump_review_binds_real_signer_to_the_reviewed_transaction() {
     let request = signing_request(
         &terms,
         &second,
-        Some(claim(&second)),
+        Some(claim(&second, 1_005_000)),
         stack.next_operation(),
     );
     let rejected = MachineBrokerService::dispatch(

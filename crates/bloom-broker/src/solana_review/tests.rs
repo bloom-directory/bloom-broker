@@ -2,9 +2,19 @@ use super::*;
 use bloom_broker_api::*;
 use bloom_solana_clear_signing::message::parse_versioned_message;
 
+fn native_fee(lamports: u128) -> DeclaredFee {
+    DeclaredFee::Fee {
+        chain: Token::new("solana").unwrap(),
+        asset: "native".into(),
+        amount: DecimalU256::parse(lamports.to_string()).unwrap(),
+    }
+}
+
 fn request(bytes: &[u8], class: &str) -> ApprovalPrepareRequest {
     let digest = Digest32::from_bytes([1; 32]);
     let token = |s: &str| Token::new(s).unwrap();
+    let reading = inspection::inspect(bytes).unwrap();
+    let (fee_bound, _) = fee_bound_lamports(&reading).unwrap();
     let mut batch = Sha256::new();
     batch.update(b"bloom.petal.payload-batch.v1\0");
     batch.update(1u64.to_be_bytes());
@@ -19,7 +29,7 @@ fn request(bytes: &[u8], class: &str) -> ApprovalPrepareRequest {
         ordered_hashes: vec![Digest32::from_bytes(Sha256::digest(bytes).into())],
         declared_debits: vec![],
         declared_destinations: vec![],
-        declared_fee: DeclaredFee::None,
+        declared_fee: native_fee(fee_bound),
         nonce: RequestNonce::from_bytes([3; 16]),
         claim_assurance: ClaimAssurance::MachineAsserted,
     };
@@ -185,7 +195,7 @@ fn reviewed_real_messages_allow_only_blockhash_refresh() {
 }
 
 #[test]
-fn priority_fee_uses_integer_ceiling_and_excludes_missing_or_duplicate_settings() {
+fn fee_bound_enforces_base_and_priority_fee_and_rejects_underdeclared_or_ambiguous() {
     let fixtures: serde_json::Value = serde_json::from_str(include_str!(
         "../../../bloom-solana-clear-signing/tests/pump-messages.json"
     ))
@@ -199,14 +209,72 @@ fn priority_fee_uses_integer_ceiling_and_excludes_missing_or_duplicate_settings(
     let mut parsed = parse_versioned_message(&bytes).unwrap();
     parsed.message.instructions[0].data = [vec![2], 3u32.to_le_bytes().to_vec()].concat();
     parsed.message.instructions[1].data = [vec![3], 333_334u64.to_le_bytes().to_vec()].concat();
-    let reading = inspection::inspect(&parsed.serialize()).unwrap();
-    assert_eq!(priority_fee_budget(&reading), Some(2));
+    let message_bytes = parsed.serialize();
+    let signer = parsed.message.fee_payer();
+    let reading = inspection::inspect(&message_bytes).unwrap();
+    assert_eq!(fee_bound_lamports(&reading).unwrap(), (5_002, Some(2)));
+
+    // Exact bound and higher declared fees pass prepare and verify_use.
+    let input = request(&message_bytes, "pumpfun.buy");
+    let review = prepare(&input, signer).unwrap();
+    verify_use(
+        &input.terms,
+        &signing(&input, &message_bytes),
+        signer,
+        &review,
+    )
+    .unwrap();
+    let mut higher = input.clone();
+    higher.petal_use_claim.as_mut().unwrap().declared_fee = native_fee(10_000);
+    prepare(&higher, signer).unwrap();
+    verify_use(
+        &higher.terms,
+        &signing(&higher, &message_bytes),
+        signer,
+        &review,
+    )
+    .unwrap();
+
+    // Missing fee, wrong asset/chain, or under-declared fee fail prepare and verify_use.
+    for bad_fee in [
+        DeclaredFee::None,
+        native_fee(1),
+        native_fee(5_001),
+        DeclaredFee::Fee {
+            chain: Token::new("solana").unwrap(),
+            asset: "usdc".into(),
+            amount: DecimalU256::parse("5002").unwrap(),
+        },
+        DeclaredFee::Fee {
+            chain: Token::new("ethereum").unwrap(),
+            asset: "native".into(),
+            amount: DecimalU256::parse("5002").unwrap(),
+        },
+    ] {
+        let mut bad = input.clone();
+        bad.petal_use_claim.as_mut().unwrap().declared_fee = bad_fee;
+        assert!(prepare(&bad, signer).is_err());
+        assert!(verify_use(&bad.terms, &signing(&bad, &message_bytes), signer, &review).is_err());
+    }
+
+    // Duplicate compute-budget instructions or price without limit are refused.
     let mut duplicate = reading.clone();
     duplicate.instructions.push(reading.instructions[1].clone());
-    assert_eq!(priority_fee_budget(&duplicate), None);
-    let mut missing = reading;
-    missing.instructions.remove(1);
-    assert_eq!(priority_fee_budget(&missing), None);
+    assert!(fee_bound_lamports(&duplicate).is_err());
+
+    let mut price_only = reading.clone();
+    price_only.instructions.remove(0);
+    assert!(fee_bound_lamports(&price_only).is_err());
+
+    // Limit without price or no compute-budget instructions bound to base fee only.
+    let mut limit_only = reading.clone();
+    limit_only.instructions.remove(1);
+    assert_eq!(fee_bound_lamports(&limit_only).unwrap(), (5_000, None));
+
+    let mut no_compute = limit_only;
+    no_compute.instructions.remove(0);
+    assert_eq!(fee_bound_lamports(&no_compute).unwrap(), (5_000, None));
+
     assert_eq!(sol_display("1"), "0.000000001");
     assert_eq!(sol_display("18446744073709551615"), "18446744073.709551615");
 }
