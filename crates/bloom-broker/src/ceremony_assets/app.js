@@ -4879,7 +4879,11 @@ async function finishBrowserResult(session, result) {
     approve.hidden = true;
     cancel.hidden = true;
     // An agent-requested fill or sign-in has no private view to open.
-    if (effect.kind === "checkout_bundle") statusNode.textContent = "Approved. Bloom is filling your details and paying once up to the approved maximum; no more approvals needed.";
+    if (effect.kind === "checkout_bundle") {
+      panelTitle.textContent = "Approved";
+      statusNode.textContent = "Approved. Bloom is filling your details and paying once up to the approved maximum; no more approvals needed. You can return to your agent.";
+      for (const n of document.querySelectorAll(".expiry, .approve-by")) n.hidden = true;
+    }
     const agentFill = effect.kind === "checkout_bundle" || (effect.kind === "fill_record" && (effect.agent_visible || session.review_manifest.record?.kind === "login"));
     if (result.challenge_url && !agentFill) {
       const link = el("a", {href: result.challenge_url, target: "_blank", rel: "noopener noreferrer", class: "primary-link"}, effect.kind === "manual_checkout" && !effect.card_id ? "Open Bloom's browser" : "Open private checkout view");
