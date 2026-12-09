@@ -1579,14 +1579,17 @@ function renderCardReview(session) {
       .catch(() => {});
     reviewNode.replaceChildren(facts, entered, preview, el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description), el("p", {}, "Bloom reports the merchant's confirmation; it does not verify your bank charge."));
   } else if (effect.kind === "checkout_bundle") {
-    document.getElementById("page-title").textContent = "Approve flight / purchase";
-    document.getElementById("page-lede").textContent = "One approval covers filling your saved details and paying once up to the maximum below. Bloom will refuse to pay if the final total is higher.";
+    document.getElementById("page-title").textContent = "Approve purchase";
+    panelKicker.textContent = "1-step approval";
+    panelTitle.textContent = "Check your order";
+    approve.textContent = "Approve & pay with passkey";
+    document.getElementById("page-lede").textContent = "Bloom fills your saved card and address for you. Just enter your 3-digit card code below and tap Approve.";
     const website = el("span");
     const domain = manifest.host;
     const index = domain ? effect.shop_origin.lastIndexOf(domain) : -1;
     if (index >= 0) website.append(effect.shop_origin.slice(0, index), el("strong", {}, domain), effect.shop_origin.slice(index + domain.length));
     else website.textContent = effect.shop_origin;
-    fact("Website", website);
+    fact("Store", website);
     const scale = ({
       BIF:0,CLP:0,DJF:0,GNF:0,ISK:0,JPY:0,KMF:0,KRW:0,PYG:0,RWF:0,UGX:0,UYI:0,VND:0,VUV:0,XAF:0,XOF:0,XPF:0,
       BHD:3,IQD:3,JOD:3,KWD:3,LYD:3,OMR:3,TND:3,
@@ -1597,35 +1600,36 @@ function renderCardReview(session) {
     const maxMoney = new Intl.NumberFormat("en", {style: "currency", currency: effect.currency, minimumFractionDigits: scale, maximumFractionDigits: scale})
       .formatToParts(exact / units)
       .map(part => part.type === "fraction" ? String(exact % units).padStart(scale, "0") : part.value).join("");
-    fact("Maximum total", `${maxMoney} (${effect.currency})`);
-    const names = (manifest.bundle_records || []).map(r => `${r.label} (${r.record_id})`).join(", ") || (effect.record_ids || []).join(", ");
+    fact("Max charge", `${maxMoney} (${effect.currency}) — Bloom refuses to pay more`);
+    const names = (manifest.bundle_records || []).map(r => r.label).join(", ") || (effect.record_ids || []).join(", ");
     fact("Details shared", names);
+    const intro = el("p", {class: "bundle-intro"}, "Bloom will fill your saved card and address automatically. Check the checkout screenshot below, enter your 3-digit card code, and tap Approve.");
     const image = el("img", {alt: "Merchant checkout page"});
     const preview = el("figure", {class: "order-preview", hidden: ""},
-      el("figcaption", {}, "Merchant's page as Bloom saw it. Check the items, quantity and delivery details."),
+      el("figcaption", {}, "Live checkout page — check the item, address, and total:"),
       el("div", {class: "order-preview-frame"}, image));
     fetch(`/api/session/${session.ceremony_id}/order-preview`, {headers: authHeaders, credentials: "same-origin"})
       .then(response => response.ok ? response.blob() : null)
       .then(blob => { if (!approvalTerminal && blob?.type === "image/jpeg") { orderPreviewUrl = URL.createObjectURL(blob); image.src = orderPreviewUrl; preview.hidden = false; } })
       .catch(() => {});
     const entered = el("section", {class: "order-fields", hidden: ""},
-      el("h3", {}, "Details entered on the merchant's page"));
+      el("h3", {}, "Details entered on the checkout page"));
     fetch(`/api/session/${session.ceremony_id}/order-fields`, {headers: authHeaders, credentials: "same-origin"})
       .then(response => response.ok ? response.json() : [])
       .then(fields => {
         if (approvalTerminal || !Array.isArray(fields) || !fields.length) return;
         const table = el("table", {});
         for (const field of fields) table.append(el("tr", {}, el("th", {scope: "row"}, field.label || "(no label)"), el("td", {}, field.value)));
-        entered.append(table, el("p", {class: "order-fields-note"}, "Read from the page as Bloom saw it. Card number and security code are not shown."));
+        entered.append(table);
         entered.hidden = false;
       })
       .catch(() => {});
     reviewNode.replaceChildren(
+      intro,
       facts,
       entered,
       preview,
-      ...(effect.agent_description ? [el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description)] : []),
-      el("p", {}, "Bloom reports the merchant's confirmation; it does not verify your bank charge."),
+      ...(effect.agent_description ? [el("details", {}, el("summary", {}, "Agent note (not verified by Bloom)"), el("p", {}, effect.agent_description))] : []),
     );
   } else if (effect.kind === "manual_checkout" && !effect.card_id) {
     document.getElementById("page-title").textContent = "Open Bloom's browser";
@@ -4879,19 +4883,22 @@ async function finishBrowserResult(session, result) {
     approve.hidden = true;
     cancel.hidden = true;
     // An agent-requested fill or sign-in has no private view to open.
+    // For checkout_bundle, provide and open the live checkout view so the
+    // claiming browser holds the session key if the merchant needs 3DS or review.
     if (effect.kind === "checkout_bundle") {
-      panelTitle.textContent = "Approved";
-      statusNode.textContent = "Approved. Bloom is filling your details and paying once up to the approved maximum; no more approvals needed. You can return to your agent.";
-      for (const n of document.querySelectorAll(".expiry, .approve-by")) n.hidden = true;
+      panelTitle.textContent = "Approved — Bloom is paying now";
+      statusNode.textContent = "Done here. Bloom is filling your saved details and paying once up to the approved maximum.";
+      for (const n of document.querySelectorAll(".expiry, .approve-by, #action-expiry")) n.hidden = true;
     }
-    const agentFill = effect.kind === "checkout_bundle" || (effect.kind === "fill_record" && (effect.agent_visible || session.review_manifest.record?.kind === "login"));
+    const agentFill = effect.kind === "fill_record" && (effect.agent_visible || session.review_manifest.record?.kind === "login");
     if (result.challenge_url && !agentFill) {
-      const link = el("a", {href: result.challenge_url, target: "_blank", rel: "noopener noreferrer", class: "primary-link"}, effect.kind === "manual_checkout" && !effect.card_id ? "Open Bloom's browser" : "Open private checkout view");
+      const link = el("a", {href: result.challenge_url, target: "_blank", rel: "noopener noreferrer", class: "primary-link"}, effect.kind === "manual_checkout" && !effect.card_id ? "Open Bloom's browser" : effect.kind === "checkout_bundle" ? "Watch live checkout" : "Open private checkout view");
       reviewNode.append(el("p", {}, link));
       window.open(result.challenge_url, "_blank", "noopener,noreferrer");
       // Popup blockers need a retry link. Retain this capability for at most
-      // one minute, then require a fresh status/view from Checkout.
-      setTimeout(() => { link.removeAttribute("href"); link.remove(); }, 60_000);
+      // one minute (10 minutes for bundle), then require a fresh status/view from Checkout.
+      const keepMs = effect.kind === "checkout_bundle" ? 600_000 : 60_000;
+      setTimeout(() => { link.removeAttribute("href"); link.remove(); }, keepMs);
     }
     await clearBrowserState(ceremonyId);
     return;
