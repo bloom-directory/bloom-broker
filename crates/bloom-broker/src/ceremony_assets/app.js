@@ -1600,9 +1600,33 @@ function renderCardReview(session) {
     fact("Maximum total", `${maxMoney} (${effect.currency})`);
     const names = (manifest.bundle_records || []).map(r => `${r.label} (${r.record_id})`).join(", ") || (effect.record_ids || []).join(", ");
     fact("Details shared", names);
-    if (effect.agent_description) {
-      facts.append(el("div", {class: "callout notice"}, el("div", {class: "callout-title"}, "What the agent said"), el("p", {}, effect.agent_description)));
-    }
+    const image = el("img", {alt: "Merchant checkout page"});
+    const preview = el("figure", {class: "order-preview", hidden: ""},
+      el("figcaption", {}, "Merchant's page as Bloom saw it. Check the items, quantity and delivery details."),
+      el("div", {class: "order-preview-frame"}, image));
+    fetch(`/api/session/${session.ceremony_id}/order-preview`, {headers: authHeaders, credentials: "same-origin"})
+      .then(response => response.ok ? response.blob() : null)
+      .then(blob => { if (!approvalTerminal && blob?.type === "image/jpeg") { orderPreviewUrl = URL.createObjectURL(blob); image.src = orderPreviewUrl; preview.hidden = false; } })
+      .catch(() => {});
+    const entered = el("section", {class: "order-fields", hidden: ""},
+      el("h3", {}, "Details entered on the merchant's page"));
+    fetch(`/api/session/${session.ceremony_id}/order-fields`, {headers: authHeaders, credentials: "same-origin"})
+      .then(response => response.ok ? response.json() : [])
+      .then(fields => {
+        if (approvalTerminal || !Array.isArray(fields) || !fields.length) return;
+        const table = el("table", {});
+        for (const field of fields) table.append(el("tr", {}, el("th", {scope: "row"}, field.label || "(no label)"), el("td", {}, field.value)));
+        entered.append(table, el("p", {class: "order-fields-note"}, "Read from the page as Bloom saw it. Card number and security code are not shown."));
+        entered.hidden = false;
+      })
+      .catch(() => {});
+    reviewNode.replaceChildren(
+      facts,
+      entered,
+      preview,
+      ...(effect.agent_description ? [el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description)] : []),
+      el("p", {}, "Bloom reports the merchant's confirmation; it does not verify your bank charge."),
+    );
   } else if (effect.kind === "manual_checkout" && !effect.card_id) {
     document.getElementById("page-title").textContent = "Open Bloom's browser";
     panelKicker.textContent = "Review this request";

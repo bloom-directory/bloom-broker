@@ -289,6 +289,10 @@ pub enum CheckoutIntakeRequest {
         recipient_key: Base64UrlBytes,
         agent_description: String,
         challenge_url: String,
+        #[serde(default)]
+        order_preview: Option<Base64UrlBytes>,
+        #[serde(default)]
+        order_fields: Vec<OrderField>,
     },
     /// Without a card, the human takes over the browser for a login or code.
     Manual {
@@ -587,22 +591,28 @@ impl CeremonyBroker {
                 recipient_key,
                 agent_description,
                 challenge_url,
-            } => self.prepare_checkout_channel(
-                operation_id,
-                CardEffect::CheckoutBundle {
-                    card_id,
-                    record_ids,
-                    shop_origin,
-                    max_total_minor,
-                    currency,
-                    recipient_key,
-                    agent_description,
-                },
-                challenge_url,
-                None,
-                Vec::new(),
-                now_ms,
-            ),
+                order_preview,
+                order_fields,
+            } => {
+                let order_preview = order_preview_bytes(order_preview)?;
+                let order_fields = checked_order_fields(order_fields)?;
+                self.prepare_checkout_channel(
+                    operation_id,
+                    CardEffect::CheckoutBundle {
+                        card_id,
+                        record_ids,
+                        shop_origin,
+                        max_total_minor,
+                        currency,
+                        recipient_key,
+                        agent_description,
+                    },
+                    challenge_url,
+                    order_preview,
+                    order_fields,
+                    now_ms,
+                )
+            }
             CheckoutIntakeRequest::Manual {
                 operation_id,
                 card_id,
