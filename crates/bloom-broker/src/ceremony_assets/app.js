@@ -4892,7 +4892,12 @@ async function finishBrowserResult(session, result) {
     }
     const agentFill = effect.kind === "fill_record" && (effect.agent_visible || session.review_manifest.record?.kind === "login");
     if (result.challenge_url && !agentFill) {
-      const link = el("a", {href: result.challenge_url, target: "_blank", rel: "noopener noreferrer", class: "primary-link"}, effect.kind === "manual_checkout" && !effect.card_id ? "Open Bloom's browser" : effect.kind === "checkout_bundle" ? "Watch live checkout" : "Open private checkout view");
+      if (effect.kind === "manual_checkout" && !effect.card_id) {
+        await clearBrowserState(ceremonyId);
+        window.location.assign(result.challenge_url);
+        return;
+      }
+      const link = el("a", {href: result.challenge_url, target: "_blank", rel: "noopener noreferrer", class: "primary-link"}, effect.kind === "checkout_bundle" ? "Watch live checkout" : "Open private checkout view");
       reviewNode.append(el("p", {}, link));
       window.open(result.challenge_url, "_blank", "noopener,noreferrer");
       // Popup blockers need a retry link. Retain this capability for at most
