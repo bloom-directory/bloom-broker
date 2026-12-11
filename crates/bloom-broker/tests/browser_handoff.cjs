@@ -190,5 +190,39 @@ renderCardReview({...session, expires_at_ms: now + 120000,
   renderCardReview({...checkout, review_manifest: {...checkout.review_manifest, card: {brand: "Amex", last4: "0005", label: "Test"}}});
   assert(CARD_CHECKS["card-cvc"]("123").error);
   assert.equal(CARD_CHECKS["card-cvc"]("1234").value, "1234");
+
+  // CheckoutBundle renders per-record fields, receiving frame scope, and agent visibility notice without "3-digit" copy.
+  const bundleSession = {
+    ...session,
+    expires_at_ms: now + 120000,
+    review_manifest: {
+      host: "shop.example",
+      card: {brand: "Amex", last4: "0005", label: "Travel"},
+      bundle_records: [
+        {record_id: "self", kind: "person", label: "Me", fields: ["given_name", "family_name", "document_number"]},
+      ],
+      card_effect: {
+        kind: "checkout_bundle",
+        card_id: "card-one",
+        record_ids: ["self"],
+        shop_origin: "https://shop.example",
+        max_total_minor: 12500,
+        currency: "USD",
+        agent_description: "Book flight",
+      },
+    },
+  };
+  renderCardReview(bundleSession);
+  const lede = nodes["page-lede"].textContent;
+  assert.match(lede, /agent can read these filled details on https:\/\/shop\.example/);
+  assert.match(lede, /except the document number, which Bloom hides from it/);
+  assert(!lede.includes("3-digit"), lede);
+  const bundleFacts = nodes.review.children[1].children;
+  const bundleFact = name => bundleFacts[bundleFacts.findIndex(field => field.children[0] === name) + 1];
+  assert.equal(bundleFact("Receiving frames").children.join(""), "https://shop.example");
+  const sharedItems = bundleFact("Details shared").children[0].children.map(li => li.children.join(""));
+  assert.deepEqual(sharedItems, ["Me: given name, family name, document number"]);
+  const introText = nodes.review.children[0].children.join("");
+  assert(!introText.includes("3-digit"), introText);
   console.log("browser-handoff-ok");
 })().catch(error => { console.error(error); process.exitCode = 1; });

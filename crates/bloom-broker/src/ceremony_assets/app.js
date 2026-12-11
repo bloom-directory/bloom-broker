@@ -1579,17 +1579,31 @@ function renderCardReview(session) {
       .catch(() => {});
     reviewNode.replaceChildren(facts, entered, preview, el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description), el("p", {}, "Bloom reports the merchant's confirmation; it does not verify your bank charge."));
   } else if (effect.kind === "checkout_bundle") {
+    const bundleRecords = manifest.bundle_records || [];
+    const hidesNumber = bundleRecords.some(r => (r.fields || []).includes("document_number"));
+    const hasItem = bundleRecords.some(r => r.kind === "item");
+    const hasPerson = bundleRecords.some(r => r.kind !== "item");
+    const hiddenParts = [
+      ...(hidesNumber ? ["the document number"] : []),
+      ...(hasItem ? ["saved item values"] : []),
+    ];
+    const visibilityNotice = hasPerson
+      ? `After this, the agent can read these filled details on ${effect.shop_origin}`
+        + (hiddenParts.length ? `, except ${hiddenParts.join(" and ")}, which Bloom hides from it` : "")
+        + ". The agent never sees your card number or security code."
+      : `Bloom types these saved items on ${effect.shop_origin}. The agent does not see them, or your card number or security code.`;
     document.getElementById("page-title").textContent = "Approve purchase";
     panelKicker.textContent = "1-step approval";
     panelTitle.textContent = "Check your order";
     approve.textContent = "Approve & pay with passkey";
-    document.getElementById("page-lede").textContent = "Bloom fills your saved card and address for you. Just enter your 3-digit card code below and tap Approve.";
+    document.getElementById("page-lede").textContent = `Bloom fills your saved card and the details below on this website. Enter your card security code below and tap Approve. ${visibilityNotice}`;
     const website = el("span");
     const domain = manifest.host;
     const index = domain ? effect.shop_origin.lastIndexOf(domain) : -1;
     if (index >= 0) website.append(effect.shop_origin.slice(0, index), el("strong", {}, domain), effect.shop_origin.slice(index + domain.length));
     else website.textContent = effect.shop_origin;
     fact("Store", website);
+    fact("Receiving frames", effect.shop_origin);
     const scale = ({
       BIF:0,CLP:0,DJF:0,GNF:0,ISK:0,JPY:0,KMF:0,KRW:0,PYG:0,RWF:0,UGX:0,UYI:0,VND:0,VUV:0,XAF:0,XOF:0,XPF:0,
       BHD:3,IQD:3,JOD:3,KWD:3,LYD:3,OMR:3,TND:3,
@@ -1601,9 +1615,17 @@ function renderCardReview(session) {
       .formatToParts(exact / units)
       .map(part => part.type === "fraction" ? String(exact % units).padStart(scale, "0") : part.value).join("");
     fact("Max charge", `${maxMoney} (${effect.currency}) — Bloom refuses to pay more`);
-    const names = (manifest.bundle_records || []).map(r => r.label).join(", ") || (effect.record_ids || []).join(", ");
-    fact("Details shared", names);
-    const intro = el("p", {class: "bundle-intro"}, "Bloom will fill your saved card and address automatically. Check the checkout screenshot below, enter your 3-digit card code, and tap Approve.");
+    if (bundleRecords.length) {
+      const list = el("ul", {class: "bundle-record-fields"});
+      for (const rec of bundleRecords) {
+        const fieldNames = (rec.fields || []).map(field => field.replaceAll("_", " ")).join(", ");
+        list.append(el("li", {}, fieldNames ? `${rec.label}: ${fieldNames}` : rec.label));
+      }
+      fact("Details shared", list);
+    } else {
+      fact("Details shared", (effect.record_ids || []).join(", "));
+    }
+    const intro = el("p", {class: "bundle-intro"}, "Check the fields being shared and the checkout screenshot below, enter your card security code, and tap Approve.");
     const image = el("img", {alt: "Merchant checkout page"});
     const preview = el("figure", {class: "order-preview", hidden: ""},
       el("figcaption", {}, "Live checkout page — check the item, address, and total:"),

@@ -985,6 +985,236 @@ async fn private_record_save_and_release_use_real_signer_and_hide_values() {
 }
 
 #[tokio::test]
+async fn checkout_bundle_populates_bundle_records_and_enforces_check_fill() {
+    use bloom_broker::ceremony::{
+        CheckoutIntakeRequest, CheckoutIntakeResponse, bind_checkout_intake,
+        serve_checkout_listener,
+    };
+    use bloom_signer_api::{CardEffect, RecordKind};
+    use std::os::unix::fs::PermissionsExt;
+    let broker = CeremonyBroker::new(real_ceremony_signer());
+    let card_id = Token::new("bundle-card").unwrap();
+    let added = broker
+        .prepare_card(
+            operation("c1"),
+            CardEffect::Add {
+                card_id: card_id.clone(),
+                label: "Travel card".into(),
+            },
+            card_test_now(),
+        )
+        .unwrap();
+    let session = card_session_json(&broker, &added).await;
+    let auth = VirtualAuthenticator::generate_for_registration(
+        serde_json::from_value(session["webauthn_options"]["registration_user_handle"].clone())
+            .unwrap(),
+        "http://localhost:18734",
+    );
+    let prf = Base64UrlBytes::from_bytes(&auth.deterministic_prf());
+    assert_eq!(
+        card_approve(
+            &broker,
+            &added,
+            &auth,
+            serde_json::json!({
+                "credential_prf": prf,
+                "card": {
+                    "number": "4242424242424242",
+                    "expiry_month": 12,
+                    "expiry_year": 2034,
+                    "name": "Synthetic Card"
+                }
+            }),
+            1,
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let save_person = broker
+        .prepare_card(
+            operation("c2"),
+            CardEffect::SaveRecord {
+                record_id: Token::new("traveler").unwrap(),
+                record_kind: RecordKind::Person,
+                label: "Traveler".into(),
+                origin: None,
+            },
+            card_test_now(),
+        )
+        .unwrap();
+    assert_eq!(
+        card_approve(
+            &broker,
+            &save_person,
+            &auth,
+            serde_json::json!({
+                "credential_prf": prf,
+                "record": {
+                    "given_name": "SyntheticSelf",
+                    "family_name": "SyntheticFamily",
+                    "document_kind": "passport",
+                    "document_number": "SYNTHETIC-DOC-123",
+                    "document_country": "CA",
+                    "document_expiry": "2030-12-31"
+                }
+            }),
+            2,
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let save_login = broker
+        .prepare_card(
+            operation("c3"),
+            CardEffect::SaveRecord {
+                record_id: Token::new("shop-login").unwrap(),
+                record_kind: RecordKind::Login,
+                label: "Shop login".into(),
+                origin: Some("https://shop.example".into()),
+            },
+            card_test_now(),
+        )
+        .unwrap();
+    assert_eq!(
+        card_approve(
+            &broker,
+            &save_login,
+            &auth,
+            serde_json::json!({
+                "credential_prf": prf,
+                "record": {
+                    "username": "fixture@example.com",
+                    "password": "SyntheticPassword"
+                }
+            }),
+            3,
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("bundle.sock");
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o710)).unwrap();
+    let listener = bind_checkout_intake(&socket).unwrap();
+    let uid = fs::metadata(dir.path()).unwrap().uid();
+    let service = tokio::spawn(serve_checkout_listener(broker.clone(), listener, uid));
+    let recipient = HpkeRecipient::generate();
+
+    // Login record is refused by Signer's check_fill.
+    assert!(matches!(
+        card_intake(
+            &socket,
+            CheckoutIntakeRequest::Bundle {
+                operation_id: operation("c4"),
+                card_id: card_id.clone(),
+                record_ids: vec![Token::new("shop-login").unwrap()],
+                shop_origin: "https://shop.example".into(),
+                max_total_minor: 12_500,
+                currency: "USD".into(),
+                recipient_key: recipient.public_key().clone(),
+                agent_description: "Book flight".into(),
+                challenge_url: "http://127.0.0.1:28740/private?token=bundle".into(),
+                order_preview: None,
+                order_fields: Vec::new(),
+            },
+        )
+        .await,
+        CheckoutIntakeResponse::Error { .. }
+    ));
+
+    // Person record + card bundle populates bundle_records in review_manifest and releases once.
+    let prepared = match card_intake(
+        &socket,
+        CheckoutIntakeRequest::Bundle {
+            operation_id: operation("c5"),
+            card_id: card_id.clone(),
+            record_ids: vec![Token::new("traveler").unwrap()],
+            shop_origin: "https://shop.example".into(),
+            max_total_minor: 12_500,
+            currency: "USD".into(),
+            recipient_key: recipient.public_key().clone(),
+            agent_description: "Book flight".into(),
+            challenge_url: "http://127.0.0.1:28740/private?token=bundle".into(),
+            order_preview: None,
+            order_fields: Vec::new(),
+        },
+    )
+    .await
+    {
+        CheckoutIntakeResponse::Prepared(prepared) => prepared,
+        _ => panic!("bundle prepare failed"),
+    };
+    let session = card_session_json(&broker, &prepared).await;
+    assert_eq!(session["review_manifest"]["host"], "shop.example");
+    assert_eq!(
+        session["review_manifest"]["bundle_records"][0]["label"],
+        "Traveler"
+    );
+    assert_eq!(
+        session["review_manifest"]["bundle_records"][0]["fields"],
+        serde_json::json!([
+            "given_name",
+            "family_name",
+            "document_kind",
+            "document_number",
+            "document_country",
+            "document_expiry"
+        ])
+    );
+    assert!(!session.to_string().contains("SYNTHETIC-DOC-123"));
+    assert_eq!(
+        card_approve(
+            &broker,
+            &prepared,
+            &auth,
+            serde_json::json!({"credential_prf": prf, "cvc": "937"}),
+            4,
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let (receipt, aad) = match card_intake(
+        &socket,
+        CheckoutIntakeRequest::Result {
+            operation_id: operation("c5"),
+        },
+    )
+    .await
+    {
+        CheckoutIntakeResponse::Result {
+            receipt: Some(receipt),
+            output_aad: Some(aad),
+            ..
+        } => (receipt, aad),
+        _ => panic!("missing bundle output"),
+    };
+    let plaintext = recipient
+        .open(
+            receipt.encrypted_browser_result.as_ref().unwrap(),
+            CUSTODY_OUTPUT_INFO,
+            &aad.canonical_bytes().unwrap(),
+        )
+        .unwrap();
+    let released: serde_json::Value =
+        serde_json::from_slice(plaintext.expose_to_backend()).unwrap();
+    assert_eq!(released["card"]["cvc"], "937");
+    assert_eq!(
+        released["records"]["traveler"]["given_name"],
+        "SyntheticSelf"
+    );
+    assert_eq!(
+        released["records"]["traveler"]["document_number"],
+        "SYNTHETIC-DOC-123"
+    );
+    service.abort();
+}
+
+#[tokio::test]
 async fn card_checkout_private_delivery_replays_and_manual_has_no_release() {
     use bloom_broker::ceremony::{
         CheckoutIntakeRequest, CheckoutIntakeResponse, bind_checkout_intake,
