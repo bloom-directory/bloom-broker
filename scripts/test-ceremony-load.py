@@ -35,7 +35,7 @@ async def check(browser, app, baseline, latency, case='fresh'):
                   'webauthn_options': {'allowed_credentials': []},
                   'signer_contribution': {},
                   'review_manifest': {'canonical_plan': 'Synthetic exact-byte review'}}
-    output_case = case in ('terminal-output-failure', 'terminal-ack-failure', 'output-success')
+    output_case = case in ('terminal-output-failure', 'terminal-ack-failure', 'output-success', 'held-storage')
     if output_case:
         projection['ceremony_kind'] = 'wallet_export'
         projection['signer_contribution'] = {
@@ -50,6 +50,7 @@ async def check(browser, app, baseline, latency, case='fresh'):
         if path.startswith('/api/'):
             calls.append(path)
             await asyncio.sleep(latency / 1000)
+            headers = {}
             if path == '/api/session/exchange':
                 projection['expires_at_ms'] = await page.evaluate('Date.now() + 60000')
                 if case == 'expired':
@@ -59,9 +60,13 @@ async def check(browser, app, baseline, latency, case='fresh'):
                     del payload['session']
                 if case == 'identity-mismatch':
                     projection['ceremony_id'] = 'd' * 64
+                if case not in ('older-server', 'held-result', 'result-failure', 'completed'):
+                    headers['x-bloom-session-state'] = 'awaiting_user'
                 status = 200
             elif path == f'/api/session/{ID}':
                 payload, status = projection, 200
+                if case == 'reload':
+                    headers['x-bloom-session-state'] = 'awaiting_user'
             elif path == f'/api/session/{ID}/result':
                 result_entered.set()
                 if case == 'held-result':
@@ -95,7 +100,7 @@ async def check(browser, app, baseline, latency, case='fresh'):
                 payload, status = {}, 503 if case == 'terminal-ack-failure' else 200
             else:
                 raise AssertionError(f'unexpected API {path}')
-            await request.fulfill(status=status, json=payload)
+            await request.fulfill(status=status, headers=headers, json=payload)
         elif path.endswith('app.js'):
             await request.fulfill(content_type='application/javascript', body=app)
         elif path.endswith('style.css'):
@@ -130,6 +135,7 @@ async def check(browser, app, baseline, latency, case='fresh'):
         await page.add_init_script('''
           const open = indexedDB.open.bind(indexedDB);
           indexedDB.open = (...args) => {
+            indexedDB.open = open;
             const request = open(...args);
             Object.defineProperty(request, 'onsuccess', {set(handler) {
               request.addEventListener('success', event => {
@@ -149,10 +155,12 @@ async def check(browser, app, baseline, latency, case='fresh'):
         await page.wait_for_timeout(latency * 3 + 100)
         assert await page.evaluate('window.readyAt === null'), case
         assert await page.locator('#approve').is_disabled(), case
-        if case != 'held-result':
+        if case == 'held-crypto':
             assert calls == [], calls
-            await page.evaluate('window.releaseCrypto()' if case == 'held-crypto'
-                                else 'window.releaseStorage()')
+            await page.evaluate('window.releaseCrypto()')
+        elif case == 'held-storage':
+            assert not any(path.endswith('/output-key') for path in calls), calls
+            await page.evaluate('window.releaseStorage()')
         else:
             release_result.set()
 
@@ -173,9 +181,10 @@ async def check(browser, app, baseline, latency, case='fresh'):
     else:
         await page.wait_for_function('window.readyAt !== null')
         elapsed = await page.evaluate('window.readyAt')
-        expected_count = 3 if baseline or case == 'older-server' or output_case else 2
+        expected_count = 3 if baseline or case == 'older-server' else (2 if output_case else 1)
         assert len(calls) == expected_count, calls
-        assert calls[-1].endswith('/output-key' if output_case else '/result'), calls
+        expected_tail = '/output-key' if output_case else ('/result' if baseline or case == 'older-server' else '/exchange')
+        assert calls[-1].endswith(expected_tail), calls
         stored = await page.evaluate('JSON.parse(sessionStorage.getItem("bloom.ceremony.remote-session.v1"))')
         assert set(stored) == {'ceremony_id', 'csrf', 'expires_at'}, stored
         if case == 'fresh':
@@ -194,7 +203,7 @@ async def check(browser, app, baseline, latency, case='fresh'):
             await page.wait_for_timeout(100)
             assert await page.evaluate('window.passkeyCalls === 0'), 'Expired click prompted'
             assert await page.locator('#approve').is_disabled()
-        if case.startswith('late-') or case in ('throttled-expiry-success', 'throttled-expiry-failure') or output_case:
+        if case.startswith('late-') or case in ('throttled-expiry-success', 'throttled-expiry-failure') or case in ('terminal-output-failure', 'terminal-ack-failure', 'output-success'):
             await page.evaluate('''() => {
               navigator.credentials.get = () => new Promise((resolve, reject) => {
                 window.rejectPasskey = () => reject(new Error('late rejection'));
@@ -271,7 +280,8 @@ async def check(browser, app, baseline, latency, case='fresh'):
                 await page.wait_for_function('document.getElementById("status").textContent === "Completed."')
                 assert await page.evaluate('window.readyAt === null')
                 assert await page.locator('#approve').is_disabled()
-            assert calls == [f'/api/session/{ID}', f'/api/session/{ID}/result'], calls
+            expected_reload = [f'/api/session/{ID}'] if case == 'reload' else [f'/api/session/{ID}', f'/api/session/{ID}/result']
+            assert calls == expected_reload, calls
     assert not errors, errors
     if case != 'fresh':
         print(json.dumps({'case': case, 'passed': True, 'api_calls': len(calls)}), flush=True)
