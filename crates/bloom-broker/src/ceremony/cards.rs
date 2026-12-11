@@ -248,14 +248,20 @@ const MAX_INTAKE_LINE_BYTES: usize = 1_500_000;
 #[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CheckoutIntakeRequest {
     Saved,
-    TravelerInfo {
-        traveler_id: Token,
+    RecordInfo {
+        record_id: Token,
     },
-    Traveler {
+    /// Fill a saved record into the page Checkout bound in `scope`.
+    Record {
         operation_id: OperationId,
-        traveler_id: Token,
-        scope: bloom_signer_api::TravelerFillScope,
+        record_id: Token,
+        scope: bloom_signer_api::FillScope,
         recipient_key: Base64UrlBytes,
+        /// The agent may read the filled values on the page afterwards.
+        #[serde(default)]
+        agent_visible: bool,
+        #[serde(default)]
+        agent_description: String,
         challenge_url: String,
     },
     Prepare {
@@ -301,10 +307,10 @@ pub enum CheckoutIntakeRequest {
 pub enum CheckoutIntakeResponse {
     Saved {
         cards: Vec<CardPublic>,
-        travelers: Vec<bloom_signer_api::TravelerPublic>,
+        records: Vec<bloom_signer_api::RecordPublic>,
     },
-    Traveler {
-        traveler: bloom_signer_api::TravelerPublic,
+    Record {
+        record: bloom_signer_api::RecordPublic,
     },
     Prepared(CustodyPrepareResponse),
     Result {
@@ -325,10 +331,10 @@ pub(super) fn is_card(kind: CeremonyKind) -> bool {
 }
 
 impl CeremonyBroker {
-    pub fn traveler_list(&self) -> Result<Vec<bloom_signer_api::TravelerPublic>, ProtocolError> {
+    pub fn record_list(&self) -> Result<Vec<bloom_signer_api::RecordPublic>, ProtocolError> {
         self.inner
             .signer
-            .traveler_list()
+            .record_list()
             .map_err(signer_error_to_machine)
     }
     pub fn card_list(&self) -> Result<Vec<CardPublic>, ProtocolError> {
@@ -418,20 +424,11 @@ impl CeremonyBroker {
                 }
                 _ => None,
             };
-            let traveler_id = match &request.effect {
-                CardEffect::SaveTraveler { traveler_id, .. }
-                | CardEffect::DeleteTraveler { traveler_id }
-                | CardEffect::FillTraveler { traveler_id, .. } => Some(traveler_id),
-                _ => None,
+            let record = match request.effect.record_id() {
+                Some(id) => self.record_list()?.into_iter().find(|r| &r.record_id == id),
+                None => None,
             };
-            let traveler = if let Some(id) = traveler_id {
-                self.traveler_list()?
-                    .into_iter()
-                    .find(|t| &t.traveler_id == id)
-            } else {
-                None
-            };
-            let review = serde_json::json!({"card_effect":request.effect, "card":card, "traveler":traveler, "host":host});
+            let review = serde_json::json!({"card_effect":request.effect, "card":card, "record":record, "host":host});
             let origin = self.origin_for_surface(&prepared.contribution.surface)?;
             let contribution_digest = prepared
                 .contribution
@@ -488,33 +485,37 @@ impl CeremonyBroker {
         match request {
             CheckoutIntakeRequest::Saved => Ok(CheckoutIntakeResponse::Saved {
                 cards: self.card_list()?,
-                travelers: self.traveler_list()?,
+                records: self.record_list()?,
             }),
-            CheckoutIntakeRequest::TravelerInfo { traveler_id } => {
-                let traveler = self
-                    .traveler_list()?
+            CheckoutIntakeRequest::RecordInfo { record_id } => {
+                let record = self
+                    .record_list()?
                     .into_iter()
-                    .find(|t| t.traveler_id == traveler_id)
+                    .find(|r| r.record_id == record_id)
                     .ok_or_else(|| {
                         ProtocolError::new(
                             ProtocolErrorCode::ServiceUnavailable,
-                            "traveler unavailable",
+                            "record unavailable",
                         )
                     })?;
-                Ok(CheckoutIntakeResponse::Traveler { traveler })
+                Ok(CheckoutIntakeResponse::Record { record })
             }
-            CheckoutIntakeRequest::Traveler {
+            CheckoutIntakeRequest::Record {
                 operation_id,
-                traveler_id,
+                record_id,
                 scope,
                 recipient_key,
+                agent_visible,
+                agent_description,
                 challenge_url,
             } => self.prepare_checkout_channel(
                 operation_id,
-                CardEffect::FillTraveler {
-                    traveler_id,
+                CardEffect::FillRecord {
+                    record_id,
                     scope,
                     recipient_key,
+                    agent_visible,
+                    agent_description,
                 },
                 challenge_url,
                 None,
