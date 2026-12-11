@@ -2394,7 +2394,10 @@ fn verifying_key(encoded: &str) -> Result<VerifyingKey, ProtocolError> {
 
 fn compiled_assurance_registry()
 -> Result<AssuranceRegistry, bloom_broker::authority::AuthorityError> {
-    AssuranceRegistry::compiled(vec![SolanaSystemTransferVerifier::compiled()])
+    AssuranceRegistry::compiled(vec![
+        SolanaSystemTransferVerifier::compiled(),
+        bloom_broker::assurance_verifiers::BitcoinSystemTransferVerifier::compiled(),
+    ])
 }
 
 /// While the relay answers "not ready yet" (its serving DNS is still being
@@ -2740,15 +2743,17 @@ mod startup_failure_tests {
     #[test]
     fn production_registry_contains_the_digest_pinned_solana_verifier() {
         let capabilities = compiled_assurance_registry().unwrap().capabilities();
-        assert_eq!(capabilities.len(), 1);
-        assert_eq!(
-            capabilities[0].verifier_id.as_str(),
-            bloom_broker_api::SOLANA_SYSTEM_TRANSFER_VERIFIER_ID
-        );
-        assert_eq!(
-            capabilities[0].artifact_digest.to_bytes(),
-            bloom_broker_api::SOLANA_SYSTEM_TRANSFER_VERIFIER_DIGEST_BYTES
-        );
+        assert_eq!(capabilities.len(), 2);
+        assert!(capabilities.iter().any(|cap| {
+            cap.verifier_id.as_str() == bloom_broker_api::SOLANA_SYSTEM_TRANSFER_VERIFIER_ID
+                && cap.artifact_digest.to_bytes()
+                    == bloom_broker_api::SOLANA_SYSTEM_TRANSFER_VERIFIER_DIGEST_BYTES
+        }));
+        assert!(capabilities.iter().any(|cap| {
+            cap.verifier_id.as_str() == bloom_broker_api::BITCOIN_SYSTEM_TRANSFER_VERIFIER_ID
+                && cap.artifact_digest.to_bytes()
+                    == bloom_broker_api::BITCOIN_SYSTEM_TRANSFER_VERIFIER_DIGEST_BYTES
+        }));
     }
 
     #[test]
@@ -2944,19 +2949,19 @@ mod startup_failure_tests {
         drop(open());
         rusqlite::Connection::open(&path)
             .unwrap()
-            .pragma_update(None, "user_version", 4)
+            .pragma_update(None, "user_version", 5)
             .unwrap();
 
         let error = bloom_broker::ceremony::require_supported_ceremony_storage(&open())
-            .expect_err("a journal at ceremony storage version 4 must be refused");
+            .expect_err("a journal at ceremony storage version 5 must be refused");
         let (events, output) = fatal_events_for(error);
 
         assert_eq!(events.len(), 1, "{output}");
         let fields = &events[0]["fields"];
         assert_eq!(fields["error_kind"], "startup_or_runtime");
         assert_eq!(fields["reason"], "unsupported_ceremony_storage_version");
-        assert_eq!(fields["found_version"], 4);
-        assert_eq!(fields["supported_version"], 3);
+        assert_eq!(fields["found_version"], 5);
+        assert_eq!(fields["supported_version"], 4);
         let message = fields["reason_message"].as_str().unwrap();
         assert!(message.contains("written by a newer Broker"), "{message}");
         assert!(message.contains("restore a backup"), "{message}");

@@ -324,6 +324,11 @@ impl Harness {
                     chain: token("solana"),
                     destination: solana_destination(),
                 },
+                PolicyDestination {
+                    chain: token("bitcoin"),
+                    destination: "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr"
+                        .into(),
+                },
             ],
             required_verifiers: vec![],
             clear_signing: None,
@@ -3158,7 +3163,7 @@ fn solana_input(
     expected_signer_public_key: Option<[u8; 32]>,
 ) -> AuthorizationInput {
     let mut input = AuthorizationInput {
-        expected_signer_public_key,
+        expected_signer_public_key: expected_signer_public_key.map(|key| key.to_vec()),
         request: MachineSignRequest {
             operation_id,
             operation_digest: digest(5),
@@ -4546,4 +4551,304 @@ fn deletion_allows_a_later_authorized_registration_or_import() {
             policy
         );
     }
+}
+
+#[test]
+fn bitcoin_system_transfer_authorizes_through_broker_and_blocks_unclaimed_bitcoin_signing() {
+    use bitcoin::absolute::LockTime;
+    use bitcoin::consensus::encode::serialize_hex;
+    use bitcoin::sighash::{EcdsaSighashType, SighashCache};
+    use bitcoin::transaction::Version;
+    use bitcoin::{
+        Address, Amount, CompressedPublicKey, Network, OutPoint, ScriptBuf, Sequence, Transaction,
+        TxIn, TxOut, Witness,
+    };
+    use bloom_bitcoin_verify::BitcoinTransferEvidence;
+    use bloom_broker_api::{
+        BITCOIN_SYSTEM_TRANSFER_VERIFIER_DIGEST_BYTES, BITCOIN_SYSTEM_TRANSFER_VERIFIER_ID,
+        DerivationProfile, DerivationRef,
+    };
+    use std::str::FromStr as _;
+
+    let harness = Harness::new_with_verifiers(vec![
+        bloom_broker::assurance_verifiers::BitcoinSystemTransferVerifier::compiled(),
+    ]);
+    let mut signed_provenance = ProvenanceRecord {
+        subject: ProvenanceSubject::System {
+            component_id: token("bloom-machine"),
+            operation_class: token("bitcoin.transfer.confirm"),
+        },
+        publisher: token("bloom-installer"),
+        petal_lineage: None,
+        operation_classes: vec![ProvenanceOperationClass {
+            operation_class: token("bitcoin.native-transfer"),
+            fee_asset: Some(PolicyAsset {
+                chain: token("bitcoin"),
+                asset: "native".into(),
+            }),
+        }],
+        installer_key_id: token("installer-key"),
+        installer_signature: Base64UrlBytes::from_bytes(&[]),
+    };
+    sign_zeroed(
+        &mut signed_provenance,
+        |value| &mut value.installer_signature,
+        PROVENANCE_DOMAIN,
+        &harness.installer_key,
+    );
+    harness
+        .authority
+        .install_provenance(&signed_provenance)
+        .unwrap();
+
+    let pubkey_bytes: [u8; 33] =
+        hex::decode("0330d54fd0dd420a6e5f8d3624f5f3482cae350f79d5f0753bf5beef9c2d91af3c")
+            .unwrap()
+            .try_into()
+            .unwrap();
+    let signer_pk = CompressedPublicKey::from_slice(&pubkey_bytes).unwrap();
+    let sender_script = ScriptBuf::new_p2wpkh(&signer_pk.wpubkey_hash());
+    let script_code = sender_script.p2wpkh_script_code().unwrap();
+
+    let dest = "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr";
+    let dest_script = Address::from_str(dest)
+        .unwrap()
+        .require_network(Network::Bitcoin)
+        .unwrap()
+        .script_pubkey();
+
+    let prev_tx_0 = Transaction {
+        version: Version::TWO,
+        lock_time: LockTime::from_consensus(1),
+        input: vec![TxIn {
+            previous_output: OutPoint::null(),
+            script_sig: ScriptBuf::new(),
+            sequence: Sequence::MAX,
+            witness: Witness::new(),
+        }],
+        output: vec![TxOut {
+            value: Amount::from_sat(100_000),
+            script_pubkey: sender_script.clone(),
+        }],
+    };
+    let prev_tx_1 = Transaction {
+        version: Version::TWO,
+        lock_time: LockTime::from_consensus(2),
+        input: vec![TxIn {
+            previous_output: OutPoint::null(),
+            script_sig: ScriptBuf::new(),
+            sequence: Sequence::MAX,
+            witness: Witness::new(),
+        }],
+        output: vec![TxOut {
+            value: Amount::from_sat(50_000),
+            script_pubkey: sender_script.clone(),
+        }],
+    };
+
+    let unsigned_tx = Transaction {
+        version: Version::TWO,
+        lock_time: LockTime::ZERO,
+        input: vec![
+            TxIn {
+                previous_output: OutPoint {
+                    txid: prev_tx_0.compute_txid(),
+                    vout: 0,
+                },
+                script_sig: ScriptBuf::new(),
+                sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
+                witness: Witness::new(),
+            },
+            TxIn {
+                previous_output: OutPoint {
+                    txid: prev_tx_1.compute_txid(),
+                    vout: 0,
+                },
+                script_sig: ScriptBuf::new(),
+                sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
+                witness: Witness::new(),
+            },
+        ],
+        output: vec![
+            TxOut {
+                value: Amount::from_sat(120_000),
+                script_pubkey: dest_script,
+            },
+            TxOut {
+                value: Amount::from_sat(28_000),
+                script_pubkey: sender_script.clone(),
+            },
+        ],
+    };
+
+    // Each payload is SHA256(bip143_preimage_i) so Broker's Secp256k1Sha256Recoverable
+    // suite_hash (SHA256(payload)) equals the exact BIP-143 double-SHA256 sighash.
+    let mut cache = SighashCache::new(&unsigned_tx);
+    let mut payloads = Vec::new();
+    let mut ordered_hashes = Vec::new();
+    for (idx, val) in [(0usize, 100_000u64), (1usize, 50_000u64)] {
+        let mut preimage = Vec::new();
+        cache
+            .segwit_v0_encode_signing_data_to(
+                &mut preimage,
+                idx,
+                &script_code,
+                Amount::from_sat(val),
+                EcdsaSighashType::All,
+            )
+            .unwrap();
+        let first_sha: [u8; 32] = Sha256::digest(&preimage).into();
+        let sighash: [u8; 32] = Sha256::digest(first_sha).into();
+        payloads.push(Base64UrlBytes::from_bytes(&first_sha));
+        ordered_hashes.push(Digest32::from_bytes(sighash));
+    }
+
+    let evidence = BitcoinTransferEvidence {
+        unsigned_tx_hex: serialize_hex(&unsigned_tx),
+        prev_txs_hex: vec![serialize_hex(&prev_tx_0), serialize_hex(&prev_tx_1)],
+    };
+    let evidence_bytes = serde_json::to_vec(&evidence).unwrap();
+    let evidence_digest = Digest32::from_bytes(Sha256::digest(&evidence_bytes).into());
+
+    let mut btc_key = key_ref();
+    btc_key.locator = "wallet/derived/bitcoin-0".into();
+    btc_key.derivation = Some(DerivationRef::Bip39Multicurve {
+        wallet_seed_ref: token("wallet-root-1"),
+        profile: DerivationProfile::Bip84BitcoinSecp256k1V1,
+        path: "m/84'/0'/0'/0/0".into(),
+    });
+
+    let terms = SealedApprovalTerms {
+        subject: ApprovalSubject::System {
+            component_id: token("bloom-machine"),
+            operation_class: token("bitcoin.transfer.confirm"),
+        },
+        wallet_id: harness.wallet.clone(),
+        key_ref: btc_key,
+        allowed_crypto_suites: vec![CryptoSuite::Secp256k1Sha256Recoverable],
+        selector: ApprovalSelector::Exact {
+            ordered_payload_digests: ordered_hashes.clone(),
+            ordered_hashes: ordered_hashes.clone(),
+        },
+        limits: ApprovalLimits {
+            max_operations: DecimalU64::new(1),
+            max_signatures: DecimalU64::new(2),
+            operation_rate_limits: vec![],
+            signature_rate_limits: vec![],
+            value_limits: vec![value_limit("bitcoin", "native", "200000")],
+        },
+        activation_mode: ActivationMode::BootBound,
+        wallet_revocation_epoch: DecimalU64::new(0),
+        policy_version: DecimalU64::new(1),
+        policy_digest: harness.policy_snapshot(1).policy_digest,
+        provenance_digest: Digest32::from_bytes(
+            Sha256::digest(serde_jcs::to_vec(&signed_provenance).unwrap()).into(),
+        ),
+        request_nonce: nonce(92),
+        issued_at_ms: DecimalU64::new(900),
+        not_before_ms: DecimalU64::new(1_000),
+        expires_at_ms: DecimalU64::new(2_000),
+        renewal_of: None,
+    };
+
+    let claim = SystemUseClaim {
+        component_id: token("bloom-machine"),
+        action_class: token("bitcoin.transfer.confirm"),
+        operation_class: token("bitcoin.native-transfer"),
+        crypto_suite: CryptoSuite::Secp256k1Sha256Recoverable,
+        payload_digest: evidence_digest.clone(),
+        ordered_hashes: ordered_hashes.clone(),
+        declared_debits: vec![DeclaredDebit {
+            asset: AssetId {
+                chain: token("bitcoin"),
+                asset: "native".into(),
+            },
+            amount: DecimalU256::parse("120000").unwrap(),
+        }],
+        declared_destinations: vec![DeclaredDestination {
+            chain: token("bitcoin"),
+            destination: dest.into(),
+        }],
+        declared_fee: DeclaredFee::Fee {
+            chain: token("bitcoin"),
+            asset: "native".into(),
+            amount: DecimalU256::parse("2000").unwrap(),
+        },
+        nonce: nonce(93),
+        chain_context: SystemChainContext {
+            chain_family: token("bitcoin"),
+            genesis_hash: "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f".into(),
+            recent_blockhash: String::new(),
+            last_valid_block_height: DecimalU64::new(0),
+        },
+        claim_assurance: ClaimAssurance::ProofVerified {
+            verifier_id: token(BITCOIN_SYSTEM_TRANSFER_VERIFIER_ID),
+            verifier_digest: Digest32::from_bytes(BITCOIN_SYSTEM_TRANSFER_VERIFIER_DIGEST_BYTES),
+            proof_digest: evidence_digest,
+        },
+    };
+    // 0. Preparing an approval for a Bitcoin BIP-84 key without an approved claim must fail.
+    let err = harness
+        .authority
+        .prepare_approval_with_claim(&terms, &digest(91), None)
+        .unwrap_err();
+    assert!(
+        format!("{err:?}").contains("ASSURANCE_CONTRACT_INCOMPLETE"),
+        "expected ASSURANCE_CONTRACT_INCOMPLETE on claimless prepare, got {err:?}"
+    );
+
+    harness.activate_with_system_claim(&terms, &signed_provenance, &claim);
+
+    // 1. Unclaimed signing with a Bitcoin BIP-84 key must be rejected.
+    let mut unclaimed = AuthorizationInput {
+        expected_signer_public_key: Some(pubkey_bytes.to_vec()),
+        request: MachineSignRequest {
+            operation_id: operation(94),
+            operation_digest: digest(94),
+            approval_id: terms.approval_id().unwrap(),
+            key_ref: terms.key_ref.clone(),
+            provenance: signed_provenance.subject.clone(),
+            crypto_suite: CryptoSuite::Secp256k1Sha256Recoverable,
+            payloads: SigningPayloads::Batch {
+                children: payloads.clone(),
+            },
+            petal_use_claim: None,
+            system_use_claim: None,
+            claim_assurance_evidence: None,
+        },
+        reserved_at_ms: 1_500,
+        observed_utc_ms: Some(1_500),
+        monotonic_anchor_ns: 1_000_000,
+        clock_boot_epoch: BootEpoch::from_bytes([1; 16]),
+    };
+    bind_operation_digest(&mut unclaimed, &terms);
+    let err = harness.authority.authorize(&unclaimed).unwrap_err();
+    assert!(
+        format!("{err:?}").contains("ASSURANCE_CONTRACT_INCOMPLETE"),
+        "expected ASSURANCE_CONTRACT_INCOMPLETE, got {err:?}"
+    );
+
+    // 2. Full 2-input Bitcoin transfer with proof-verified claim and prev_txs succeeds.
+    let mut authorized = AuthorizationInput {
+        expected_signer_public_key: Some(pubkey_bytes.to_vec()),
+        request: MachineSignRequest {
+            operation_id: operation(95),
+            operation_digest: digest(95),
+            approval_id: terms.approval_id().unwrap(),
+            key_ref: terms.key_ref.clone(),
+            provenance: signed_provenance.subject.clone(),
+            crypto_suite: CryptoSuite::Secp256k1Sha256Recoverable,
+            payloads: SigningPayloads::Batch { children: payloads },
+            petal_use_claim: None,
+            system_use_claim: Some(claim),
+            claim_assurance_evidence: Some(Base64UrlBytes::from_bytes(&evidence_bytes)),
+        },
+        reserved_at_ms: 1_500,
+        observed_utc_ms: Some(1_500),
+        monotonic_anchor_ns: 1_000_000,
+        clock_boot_epoch: BootEpoch::from_bytes([1; 16]),
+    };
+    bind_operation_digest(&mut authorized, &terms);
+    let decision = harness.authority.authorize(&authorized).unwrap();
+    assert_eq!(decision.ordered_hashes, ordered_hashes);
 }

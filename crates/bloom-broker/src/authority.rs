@@ -37,7 +37,7 @@ const APPROVAL_TOMBSTONE_DOMAIN: &[u8] = b"bloom-approval-tombstone/v1";
 const WALLET_TOMBSTONE_DOMAIN: &[u8] = b"bloom-wallet-tombstone/v1";
 const POLICY_AUTHORITY_DIFF_DOMAIN: &[u8] = b"bloom-policy-authority-diff/v1";
 const SIGN_OPERATION_DOMAIN: &[u8] = b"bloom-sign-operation/v1";
-pub const BROKER_STATE_VERSION: i64 = 3;
+pub const BROKER_STATE_VERSION: i64 = 4;
 
 #[derive(Serialize)]
 struct MachineSignOperationIdentity {
@@ -216,7 +216,7 @@ pub struct AuthorizationInput {
     /// Canonical public key of the account named by the approval terms,
     /// resolved from the Signer projection before authorization. Native
     /// Solana claims bind their fee payer to it.
-    pub expected_signer_public_key: Option<[u8; 32]>,
+    pub expected_signer_public_key: Option<Vec<u8>>,
     pub reserved_at_ms: u64,
     pub observed_utc_ms: Option<u64>,
     pub monotonic_anchor_ns: u64,
@@ -264,7 +264,7 @@ pub trait AssuranceVerifier: Send + Sync {
         &self,
         _claim: &SystemUseClaim,
         _evidence: Option<&[u8]>,
-        _expected_signer: Option<&[u8; 32]>,
+        _expected_signer: Option<&[u8]>,
     ) -> Result<(), String> {
         Err("verifier does not accept native system claims".to_owned())
     }
@@ -370,7 +370,7 @@ impl AssuranceRegistry {
         &self,
         claim: &SystemUseClaim,
         evidence: Option<&[u8]>,
-        expected_signer: Option<&[u8; 32]>,
+        expected_signer: Option<&[u8]>,
     ) -> Result<Option<VerifierCapability>, AuthorityError> {
         match &claim.claim_assurance {
             ClaimAssurance::MachineAsserted => Ok(None),
@@ -1706,6 +1706,23 @@ impl BrokerAuthority {
             .map_err(|error| denied("APPROVAL_INVALID", error.to_string()))?;
         self.validate_scoped_key_terms(terms)?;
         self.ensure_key_not_stopped(terms)?;
+        let is_bitcoin_key = matches!(
+            terms.key_ref.derivation,
+            Some(bloom_broker_api::DerivationRef::Bip39Multicurve {
+                profile: bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1,
+                ..
+            })
+        );
+        if is_bitcoin_key
+            && (!matches!(&terms.selector, ApprovalSelector::Exact { .. })
+                || approved_claim_digest.is_none()
+                || !matches!(&terms.subject, ApprovalSubject::System { .. }))
+        {
+            return Err(denied(
+                "ASSURANCE_CONTRACT_INCOMPLETE",
+                "Bitcoin BIP-84 keys require an exact approval with a proof-verified Bitcoin system claim",
+            ));
+        }
         let (snapshot, policy) = self.current_policy(&terms.wallet_id)?;
         ensure_policy_signing_enabled(&policy)?;
         let approval_id = terms
@@ -2594,6 +2611,23 @@ impl BrokerAuthority {
                 "current provenance differs from the frozen approval record",
             ));
         }
+        let is_bitcoin_key = matches!(
+            terms.key_ref.derivation,
+            Some(bloom_broker_api::DerivationRef::Bip39Multicurve {
+                profile: bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1,
+                ..
+            })
+        );
+        if is_bitcoin_key
+            && (!matches!(&terms.selector, ApprovalSelector::Exact { .. })
+                || input.request.system_use_claim.is_none()
+                || input.request.petal_use_claim.is_some())
+        {
+            return Err(denied(
+                "ASSURANCE_CONTRACT_INCOMPLETE",
+                "Bitcoin BIP-84 keys require an exact approval with a proof-verified Bitcoin system claim",
+            ));
+        }
         let (values, assurance, fee_asset) = match (
             &terms.selector,
             &input.request.petal_use_claim,
@@ -2941,30 +2975,59 @@ impl BrokerAuthority {
         ordered_hashes: &[Digest32],
         payload_digests: &[Digest32],
     ) -> Result<(), AuthorityError> {
-        if payloads.len() != 1
-            || payload_digests.len() != 1
-            || &claim.component_id != component_id
+        if &claim.component_id != component_id
             || &claim.action_class != action_class
             || !allowed_operation_classes.contains(&claim.operation_class)
             || claim.crypto_suite != input.request.crypto_suite
             || !terms.allowed_crypto_suites.contains(&claim.crypto_suite)
-            || claim.payload_digest != payload_digests[0]
             || claim.ordered_hashes != ordered_hashes
-            || claim.chain_context.chain_family.as_str() != "solana"
             || claim.chain_context.genesis_hash.is_empty()
-            || claim.chain_context.recent_blockhash.is_empty()
         {
             return Err(denied(
                 "SYSTEM_CLAIM_MISMATCH",
                 "system claim identity, class, payload, hashes, or chain context changed",
             ));
         }
+        match claim.chain_context.chain_family.as_str() {
+            "solana" => {
+                if payloads.len() != 1
+                    || payload_digests.len() != 1
+                    || claim.payload_digest != payload_digests[0]
+                    || claim.chain_context.recent_blockhash.is_empty()
+                {
+                    return Err(denied(
+                        "SYSTEM_CLAIM_MISMATCH",
+                        "Solana system claim requires one payload, matching digest, and recent_blockhash",
+                    ));
+                }
+            }
+            "bitcoin" => {
+                if payloads.is_empty()
+                    || payloads.len() > 32
+                    || payload_digests.len() != payloads.len()
+                    || claim.crypto_suite != CryptoSuite::Secp256k1Sha256Recoverable
+                    || claim.chain_context.genesis_hash
+                        != bloom_bitcoin_verify::BITCOIN_MAINNET_GENESIS_HASH
+                {
+                    return Err(denied(
+                        "SYSTEM_CLAIM_MISMATCH",
+                        "Bitcoin system claim requires 1..=32 payloads, Secp256k1Sha256Recoverable, and Bitcoin mainnet genesis hash",
+                    ));
+                }
+            }
+            _ => {
+                return Err(denied(
+                    "SYSTEM_CLAIM_MISMATCH",
+                    "unsupported system claim chain family",
+                ));
+            }
+        }
         if assurance_rank(claim.claim_assurance.level())
             < assurance_rank(ClaimAssuranceLevel::ProofVerified)
         {
             return Err(denied(
                 "ASSURANCE_TOO_WEAK",
-                "native Solana system operations require proof-verified assurance",
+                "native system operations require proof-verified assurance",
             ));
         }
         if !policy.required_verifiers.is_empty()
@@ -2988,21 +3051,55 @@ impl BrokerAuthority {
             .verify_system(
                 claim,
                 evidence.as_deref(),
-                input.expected_signer_public_key.as_ref(),
+                input.expected_signer_public_key.as_deref(),
             )?
             .ok_or_else(|| {
                 denied(
                     "ASSURANCE_CONTRACT_INCOMPLETE",
-                    "native Solana system operation was not proof verified",
+                    "native system operation was not proof verified",
                 )
             })?;
-        if !establishes_system_authority_fields(&capability) {
+        if !establishes_system_authority_fields(
+            claim.chain_context.chain_family.as_str(),
+            &capability,
+        ) {
             return Err(denied(
                 "ASSURANCE_CONTRACT_INCOMPLETE",
                 "system verifier does not establish every semantic transfer field",
             ));
         }
         if let Some(declared) = destination_outside_policy(policy, &claim.declared_destinations) {
+            return Err(denied(
+                "DESTINATION_NOT_ALLOWED",
+                destination_policy_violation(
+                    "system claim",
+                    declared,
+                    &policy.allowed_destinations,
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Reject system-claim destinations outside wallet policy before starting
+    /// an owner passkey ceremony. The sign-time check remains enforced too.
+    pub fn check_system_claim_destinations(
+        &self,
+        wallet_id: &Token,
+        policy_version: bloom_broker_api::DecimalU64,
+        policy_digest: &Digest32,
+        claim: &SystemUseClaim,
+    ) -> Result<(), AuthorityError> {
+        let snapshot = self.policy_snapshot(wallet_id)?;
+        if snapshot.version != policy_version || &snapshot.policy_digest != policy_digest {
+            return Err(denied(
+                "POLICY_SNAPSHOT_MISMATCH",
+                "approval is not bound to Broker's verified current policy",
+            ));
+        }
+        let policy: CanonicalWalletPolicy =
+            serde_json::from_slice(&snapshot.canonical_policy.decode()).map_err(storage)?;
+        if let Some(declared) = destination_outside_policy(&policy, &claim.declared_destinations) {
             return Err(denied(
                 "DESTINATION_NOT_ALLOWED",
                 destination_policy_violation(
@@ -3719,6 +3816,9 @@ fn committed_path_number(profile: bloom_broker_api::DerivationProfile, path: &st
         bloom_broker_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1 => {
             path.strip_prefix("m/44'/501'/")?.strip_suffix("'/0'")?
         }
+        bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1 => {
+            path.strip_prefix("m/84'/0'/")?.strip_suffix("'/0/0")?
+        }
     };
     digits.parse::<u32>().ok()
 }
@@ -3731,7 +3831,11 @@ fn path_matches_committed_account(
     let account = match (committed_account, profile) {
         (Some(account), _) => Some(account),
         (None, bloom_broker_api::DerivationProfile::Bip44EvmSecp256k1V1) => Some(0),
-        (None, bloom_broker_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1) => None,
+        (
+            None,
+            bloom_broker_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1
+            | bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1,
+        ) => None,
     };
     let template = profile.path_template();
     let expected: Vec<&str> = template.split('/').collect();
@@ -4107,18 +4211,30 @@ fn establishes_authority_fields(capability: &VerifierCapability) -> bool {
     })
 }
 
-fn establishes_system_authority_fields(capability: &VerifierCapability) -> bool {
-    const REQUIRED: [&str; 4] = [
-        "payload_digest",
-        "declared_debits",
-        "declared_destinations",
-        "recent_blockhash",
-    ];
-    REQUIRED.iter().all(|required| {
+fn establishes_system_authority_fields(
+    chain_family: &str,
+    capability: &VerifierCapability,
+) -> bool {
+    let required: &[&str] = match chain_family {
+        "bitcoin" => &[
+            "payload_digest",
+            "declared_debits",
+            "declared_destinations",
+            "ordered_hashes",
+            "declared_fee",
+        ],
+        _ => &[
+            "payload_digest",
+            "declared_debits",
+            "declared_destinations",
+            "recent_blockhash",
+        ],
+    };
+    required.iter().all(|field_name| {
         capability
             .established_fields
             .iter()
-            .any(|field| field.as_str() == *required)
+            .any(|field| field.as_str() == *field_name)
     })
 }
 

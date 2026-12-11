@@ -43,21 +43,27 @@ pub struct DerivedAccountRequest {
 pub enum DerivationProfile {
     Bip44EvmSecp256k1V1,
     Bip44SolanaSlip10Ed25519V1,
+    Bip84BitcoinSecp256k1V1,
 }
 
 impl DerivationProfile {
-    pub const ALL: [Self; 2] = [Self::Bip44EvmSecp256k1V1, Self::Bip44SolanaSlip10Ed25519V1];
+    pub const ALL: [Self; 3] = [
+        Self::Bip44EvmSecp256k1V1,
+        Self::Bip44SolanaSlip10Ed25519V1,
+        Self::Bip84BitcoinSecp256k1V1,
+    ];
 
     pub const fn path_template(self) -> &'static str {
         match self {
             Self::Bip44EvmSecp256k1V1 => "m/44'/60'/<account>'/0/<index>",
             Self::Bip44SolanaSlip10Ed25519V1 => "m/44'/501'/<account>'/0'",
+            Self::Bip84BitcoinSecp256k1V1 => "m/84'/0'/<account>'/0/0",
         }
     }
 
     pub const fn key_spec(self) -> crate::KeySpec {
         match self {
-            Self::Bip44EvmSecp256k1V1 => crate::KeySpec::Secp256k1,
+            Self::Bip44EvmSecp256k1V1 | Self::Bip84BitcoinSecp256k1V1 => crate::KeySpec::Secp256k1,
             Self::Bip44SolanaSlip10Ed25519V1 => crate::KeySpec::Ed25519,
         }
     }
@@ -72,6 +78,7 @@ impl DerivationProfile {
                 crate::CryptoSuite::Secp256k1Sha256Recoverable,
             ],
             Self::Bip44SolanaSlip10Ed25519V1 => &[crate::CryptoSuite::Ed25519Message],
+            Self::Bip84BitcoinSecp256k1V1 => &[crate::CryptoSuite::Secp256k1Sha256Recoverable],
         }
     }
 }
@@ -101,6 +108,7 @@ impl PublicKeyEncoding {
 pub enum AddressEncoding {
     Hex0x,
     Base58,
+    Bech32,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -115,7 +123,7 @@ const CAIP2_MAX_BYTES: usize = 64;
 const CAIP10_MAX_BYTES: usize = 128;
 const ADDRESS_MAX_BYTES: usize = 128;
 const CHAIN_PROJECTION_MAX_COUNT: usize = 16;
-const ACCOUNT_MAX_COUNT: usize = 256;
+const ACCOUNT_MAX_COUNT: usize = 384;
 
 /// One chain projection of a derived account. `caip2` names the chain (for
 /// example `eip155:1` or `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`), `caip10`

@@ -139,6 +139,9 @@ function reviewIcon(kind) {
     // Exact Square path from base/brand-kit, logo/TheSquare/Digital/Base_square_blue.svg.
     svg.setAttribute("viewBox", "0 0 1280 1280");
     svg.append(el("path", {fill: "#0000ff", d: "M0,101.12c0-34.64,0-51.95,6.53-65.28,6.25-12.76,16.56-23.07,29.32-29.32C49.17,0,66.48,0,101.12,0h1077.76c34.63,0,51.96,0,65.28,6.53,12.75,6.25,23.06,16.56,29.32,29.32,6.52,13.32,6.52,30.64,6.52,65.28v1077.76c0,34.63,0,51.96-6.52,65.28-6.26,12.75-16.57,23.06-29.32,29.32-13.32,6.52-30.65,6.52-65.28,6.52H101.12c-34.64,0-51.95,0-65.28-6.52-12.76-6.26-23.07-16.57-29.32-29.32-6.53-13.32-6.53-30.65-6.53-65.28V101.12Z"}));
+  } else if (kind === "bitcoin") {
+    svg.append(el("circle", {cx: "16", cy: "16", r: "16", fill: "#F7931A"}),
+      el("path", {fill: "#fff", d: "M22.2 14.3c.3-2-1.2-3.1-3.3-3.8l.7-2.7-1.6-.4-.7 2.6c-.4-.1-.9-.2-1.3-.3l.7-2.7-1.6-.4-.7 2.7c-.4-.1-.7-.2-1-.2l-2.3-.6-.4 1.7s1.2.3 1.2.3c.7.2.8.6.8 1l-.8 3.1c0 0 .1 0 .2.1l-.2-.1-1.1 4.4c-.1.2-.3.5-.8.4 0 0-1.2-.3-1.2-.3l-.8 1.9 2.1.5c.4.1.8.2 1.2.3l-.7 2.8 1.6.4.7-2.7c.4.1.9.2 1.3.3l-.7 2.7 1.6.4.7-2.8c2.8.5 4.9.3 5.8-2.2.7-2 0-3.2-1.5-4 1.1-.2 1.9-.9 2.1-2.4zm-3.8 5.3c-.5 2-4 .9-5.1.7l.9-3.7c1.1.3 4.7.8 4.2 3zm.5-5.3c-.5 1.8-3.3.9-4.3.7l.8-3.3c1 .2 4 .7 3.5 2.6z"}));
   } else if (kind === "test") {
     svg.append(el("path", {d: "M12 3h8M14 3v10L6 26q-1 3 3 3h14q4 0 3-3l-8-13V3M10 20h12", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linejoin": "round"}));
   } else {
@@ -322,6 +325,10 @@ function chainLabel(chain, ctx) {
     return ctx?.genesis_hash === "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
       ? "Solana mainnet" : "Solana";
   }
+  if (chain === "bitcoin") {
+    return ctx?.genesis_hash === "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+      ? "Bitcoin mainnet" : "Bitcoin";
+  }
   return {ethereum: "Ethereum", mainnet: "Ethereum", base: "Base", arbitrum: "Arbitrum",
     optimism: "Optimism", polygon: "Polygon", "evm-56": "BNB Chain", "evm-100": "Gnosis",
     "evm-43114": "Avalanche", "evm-999": "HyperEVM", "evm-59144": "Linea", "evm-4663": "Robinhood",
@@ -333,6 +340,9 @@ function addressExplorer(chainId, address) {
   // devnet or local address never links to mainnet.
   if (chainId === "solana-mainnet" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
     return {name: "solscan.io", url: `https://solscan.io/account/${address}`};
+  }
+  if (chainId === "bitcoin-mainnet" && /^bc1[a-z0-9]{14,74}$/i.test(address)) {
+    return {name: "mempool.space", url: `https://mempool.space/address/${address}`};
   }
   if (!/^0x[0-9a-fA-F]{40}$/.test(address)) return null;
   // Etherscan public chainlist snapshot, 2026-09-22: https://api.etherscan.io/v2/chainlist
@@ -1263,12 +1273,14 @@ function describeTransfer(manifest) {
   // asset card, sender → recipient, fee. The claim carries no sender
   // address, so the sender row names the signing account only.
   if (isTransfer && amounts.length === 1 && to.length === 1) {
-    const native = chain === "solana" ? "solana" : "token";
+    const native = chain === "solana" ? "solana" : chain === "bitcoin" ? "bitcoin" : "token";
+    const nativeTitle = native === "solana" ? "Solana" : native === "bitcoin" ? "Bitcoin" : debits[0].asset.asset;
+    const chainId = network === "Solana mainnet" ? "solana-mainnet" : network === "Bitcoin mainnet" ? "bitcoin-mainnet" : chain;
     return {intent: {action: "send", eyebrow: "Native transfer", heading: `Send ${amounts[0]}`, detail: ""},
       sentence: "", facts, willVerify,
-      chainId: network === "Solana mainnet" ? "solana-mainnet" : chain,
+      chainId,
       parties: [{role: "source", value: ""}, {role: "recipient", label: "Recipient", value: to[0]}],
-      sendAsset: {native, title: native === "solana" ? "Solana" : debits[0].asset.asset, amount: amounts[0], amountLabel: "Amount", tone: "outgoing"},
+      sendAsset: {native, title: nativeTitle, amount: amounts[0], amountLabel: "Amount", tone: "outgoing"},
       fee: feeDisplay ? {native, amount: feeDisplay} : null,
       networkIdentity: network, networkIcon: native};
   }
@@ -1283,6 +1295,7 @@ function describeKey(ref) {
   let m;
   if ((m = path.match(/^m\/44'\/501'\/(\d+)'/))) account = `Solana account ${m[1]} (${path})`;
   else if ((m = path.match(/^m\/44'\/60'\/(\d+)'\/0\/(\d+)/))) account = `EVM account ${m[2]} (${path})`;
+  else if ((m = path.match(/^m\/84'\/0'\/(\d+)'/))) account = `Bitcoin account ${m[1]} (${path})`;
   else if (path) account = path;
   else if (ref.key_spec) account = `${ref.key_spec} key ${shortDigest(ref.public_key_fingerprint || ref.locator || "")}`;
   return {wallet, account};
@@ -2196,7 +2209,7 @@ function createdWalletView(accounts, title = "Wallet created") {
     Number(b.chain_projections?.[0]?.chain_family === "evm") - Number(a.chain_projections?.[0]?.chain_family === "evm"));
   for (const account of sortedAccounts) {
     for (const chain of account.chain_projections || []) {
-      const label = chain.chain_family === "evm" ? "Ethereum and EVM networks" : chain.chain_family === "solana" ? "Solana" : chain.chain_family;
+      const label = chain.chain_family === "evm" ? "Ethereum and EVM networks" : chain.chain_family === "solana" ? "Solana" : chain.chain_family === "bitcoin" ? "Bitcoin" : chain.chain_family;
       const copy = el("button", {type: "button", class: "secondary"}, "Copy address");
       copy.onclick = async () => {
         try { await navigator.clipboard.writeText(chain.address); copy.textContent = "Copied"; }
@@ -2205,7 +2218,7 @@ function createdWalletView(accounts, title = "Wallet created") {
       copy.className = "secondary wallet-copy";
       addressGrid.append(el("section", {class: "wallet-address-card"},
         el("div", {class: "wallet-network"},
-          el("span", {class: "wallet-network-icon", "aria-hidden": "true"}, reviewIcon(chain.chain_family === "evm" ? "ethereum" : chain.chain_family === "solana" ? "solana" : "unknown")),
+          el("span", {class: "wallet-network-icon", "aria-hidden": "true"}, reviewIcon(chain.chain_family === "evm" ? "ethereum" : chain.chain_family === "solana" ? "solana" : chain.chain_family === "bitcoin" ? "bitcoin" : "unknown")),
           el("div", {}, el("h3", {}, chain.chain_family === "evm" ? "Ethereum & EVM" : label),
             el("p", {}, describeKey(account.key_ref).account.replace(/ \(m\/[^)]*\)$/, "") || "Initial account"))),
         el("p", {class: "wallet-address"}, el("code", {}, chain.address)),
