@@ -9,6 +9,7 @@ pub(crate) fn record(value: south::RecordPublic) -> north::RecordPublic {
         label: value.label,
         origin: value.origin,
         fields: value.fields.into_iter().map(field).collect(),
+        revision: value.revision,
     }
 }
 
@@ -109,6 +110,7 @@ mod tests {
                 south::RecordField::Username,
                 south::RecordField::Password,
             ],
+            revision: "rev-1".into(),
         };
         assert_eq!(
             serde_json::to_value(super::record(record.clone())).unwrap(),
