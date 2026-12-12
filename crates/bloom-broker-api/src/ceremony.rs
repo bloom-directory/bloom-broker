@@ -465,7 +465,7 @@ impl CustodyPrepareRequest {
         if self.petal_key_scope.is_some() {
             return Err(ProtocolError::new(
                 ProtocolErrorCode::CeremonyKindMismatch,
-                "account custody cannot carry petal or legacy migration terms",
+                "account custody cannot carry petal terms",
             ));
         }
         Ok(terms)

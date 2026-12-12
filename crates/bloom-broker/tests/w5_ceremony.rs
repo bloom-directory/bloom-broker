@@ -500,13 +500,14 @@ use std::sync::{
 };
 use tower::ServiceExt as _;
 
-/// The ceremony page script as a developer-harness Broker serves it, with the
-/// design-preview fixtures the review tests render.
+/// The ceremony page script as Broker serves it.
 const PAGE_ASSET: &str = concat!(
     include_str!("../src/ceremony_assets/token-artwork.js"),
-    include_str!("../src/ceremony_assets/preview.js"),
     include_str!("../src/ceremony_assets/app.js")
 );
+
+/// Design-preview fixtures, included only by tests that render preview cases.
+const PREVIEW_ASSET: &str = include_str!("../src/ceremony_assets/preview.js");
 
 /// [`PAGE_ASSET`] minus its trailing `load()` call.
 fn page_executable() -> &'static str {
@@ -10455,6 +10456,7 @@ globalThis.location = {{hash: "", search: "", pathname: "/"}};
 globalThis.history = {{replaceState: () => {{}}}};
 globalThis.setInterval = () => 1;
 globalThis.clearInterval = () => {{}};
+{PREVIEW_ASSET}
 {executable}
 function allText(node) {{
   if (typeof node === "string") return node;
@@ -10601,6 +10603,7 @@ globalThis.location = {{hash: "", search: "", pathname: "/"}};
 globalThis.history = {{replaceState: () => {{}}}};
 globalThis.setInterval = () => 1;
 globalThis.clearInterval = () => {{}};
+{PREVIEW_ASSET}
 {executable}
 function allText(node) {{
   if (typeof node === "string") return node;
