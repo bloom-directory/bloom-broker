@@ -482,13 +482,22 @@ async fn run_with_paths(
         "Bloom Broker identity loaded"
     );
     let trusted_time_source = manifest.trusted_time_source.clone();
+    let signer_uid = manifest.signer.effective_uid;
     let signer_acl = manifest.signer.clone().into_acl()?;
-    let session_acl = manifest
+    let session_entry = manifest
         .session
         .clone()
-        .ok_or("edge manifest has no login-session identity")?
-        .into_acl()?;
+        .ok_or("edge manifest has no login-session identity")?;
+    let session_uid = session_entry.effective_uid;
+    let session_acl = session_entry.into_acl()?;
+    let machine_uid = manifest.machine.effective_uid;
     let machine_acl = manifest.machine.into_acl()?;
+    let service_uids = [
+        ("broker", broker_effective_uid),
+        ("machine", machine_uid),
+        ("signer", signer_uid),
+        ("session", session_uid),
+    ];
     let revoke_client_acl = manifest.revoke_client.into_acl()?;
     if machine_acl.service_id.as_str() != "bloom-machine"
         || revoke_client_acl.service_id.as_str() != "bloom-revoke-client"
@@ -508,7 +517,7 @@ async fn run_with_paths(
             std::env::var_os("BLOOM_CHECKOUT_INTAKE_SOCKET"),
             std::env::var_os("BLOOM_CHECKOUT_UID"),
         ),
-        broker_effective_uid,
+        &service_uids,
         developer_triad(std::env::var_os("BLOOM_TRIAD_DEVELOPER_ROOT")),
     )?;
     // Merge and validate admission limits before any durable state is opened,
@@ -2245,7 +2254,7 @@ enum CheckoutConfigError {
     InvalidUid,
     RelativePath,
     UidZero,
-    UidEqualsBroker(u32),
+    UidEqualsService { service: &'static str, uid: u32 },
 }
 
 impl CheckoutConfigError {
@@ -2255,7 +2264,7 @@ impl CheckoutConfigError {
             Self::InvalidUid => "invalid_uid",
             Self::RelativePath => "relative_path",
             Self::UidZero => "uid_zero",
-            Self::UidEqualsBroker(_) => "uid_equals_broker",
+            Self::UidEqualsService { .. } => "uid_equals_service",
         }
     }
 }
@@ -2264,12 +2273,12 @@ impl std::fmt::Display for CheckoutConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unpaired => f.write_str("checkout intake and UID must be configured together"),
-            Self::InvalidUid => f.write_str("invalid checkout service UID"),
+            Self::InvalidUid => f.write_str("invalid BLOOM_CHECKOUT_UID or checkout_uid"),
             Self::RelativePath => f.write_str("checkout intake path must be absolute"),
-            Self::UidZero => f.write_str("checkout_uid must not be zero"),
-            Self::UidEqualsBroker(uid) => write!(
+            Self::UidZero => f.write_str("BLOOM_CHECKOUT_UID or checkout_uid must not be zero"),
+            Self::UidEqualsService { service, uid } => write!(
                 f,
-                "checkout_uid must not equal Broker's effective UID ({uid}); run Checkout under its own account"
+                "BLOOM_CHECKOUT_UID or checkout_uid must not equal {service}'s effective UID ({uid}); run Checkout under its own account"
             ),
         }
     }
@@ -2279,13 +2288,13 @@ impl std::error::Error for CheckoutConfigError {}
 
 /// Checkout's intake socket and UID, from the environment when set, else from
 /// the config. The socket trusts every peer whose UID is `checkout_uid`. Root
-/// or Broker's own UID would let any process under that account act as
-/// Checkout. The developer Triad runs every service as one user, so there
-/// Checkout may share Broker's UID.
+/// or another Bloom service's UID would let any process under that account act
+/// as Checkout. The developer Triad runs every service as one user, so there
+/// Checkout may share a service UID.
 fn checkout_intake(
     configured: (Option<PathBuf>, Option<u32>),
     env: (Option<std::ffi::OsString>, Option<std::ffi::OsString>),
-    broker_uid: u32,
+    service_uids: &[(&'static str, u32)],
     developer: bool,
 ) -> Result<(Option<PathBuf>, Option<u32>), CheckoutConfigError> {
     let (path, uid) = match env {
@@ -2305,8 +2314,11 @@ fn checkout_intake(
     };
     match uid {
         Some(0) => Err(CheckoutConfigError::UidZero),
-        Some(uid) if uid == broker_uid && !developer => {
-            Err(CheckoutConfigError::UidEqualsBroker(uid))
+        Some(uid) if !developer => {
+            if let Some((service, _)) = service_uids.iter().find(|(_, s_uid)| *s_uid == uid) {
+                return Err(CheckoutConfigError::UidEqualsService { service, uid });
+            }
+            Ok((path, Some(uid)))
         }
         _ => Ok((path, uid)),
     }
@@ -2485,35 +2497,46 @@ mod startup_failure_tests {
     use super::*;
 
     #[test]
-    fn checkout_uid_must_differ_from_root_and_broker() {
+    fn checkout_uid_must_differ_from_root_and_services() {
         let socket = || Some(PathBuf::from("/run/intake.sock"));
         let env = |uid: &str| (Some("/run/intake.sock".into()), Some(uid.into()));
+        let services = [
+            ("broker", 1000),
+            ("machine", 1002),
+            ("signer", 1003),
+            ("session", 1004),
+        ];
         assert_eq!(
-            checkout_intake((None, None), (None, None), 1000, false),
+            checkout_intake((None, None), (None, None), &services, false),
             Ok((None, None))
         );
         assert_eq!(
-            checkout_intake((None, None), env("1001"), 1000, false),
+            checkout_intake((None, None), env("1001"), &services, false),
             Ok((socket(), Some(1001)))
         );
         for developer in [false, true] {
-            assert!(checkout_intake((socket(), Some(0)), (None, None), 1000, developer).is_err());
-            assert!(checkout_intake((None, None), env("0"), 1000, developer).is_err());
+            assert!(
+                checkout_intake((socket(), Some(0)), (None, None), &services, developer).is_err()
+            );
+            assert!(checkout_intake((None, None), env("0"), &services, developer).is_err());
         }
-        for (configured, env) in [
-            ((socket(), Some(1000)), (None, None)),
-            ((None, None), env("1000")),
-        ] {
+        for (service, uid) in services {
+            let uid_str = uid.to_string();
+            for (configured, env_pair) in [
+                ((socket(), Some(uid)), (None, None)),
+                ((None, None), env(&uid_str)),
+            ] {
+                assert_eq!(
+                    checkout_intake(configured, env_pair, &services, false),
+                    Err(CheckoutConfigError::UidEqualsService { service, uid })
+                );
+            }
+            // The single-user developer Triad runs Checkout as the same user.
             assert_eq!(
-                checkout_intake(configured, env, 1000, false),
-                Err(CheckoutConfigError::UidEqualsBroker(1000))
+                checkout_intake((None, None), env(&uid_str), &services, true),
+                Ok((socket(), Some(uid)))
             );
         }
-        // The single-user developer Triad runs Checkout as Broker's own user.
-        assert_eq!(
-            checkout_intake((None, None), env("1000"), 1000, true),
-            Ok((socket(), Some(1000)))
-        );
     }
 
     #[test]
@@ -2527,14 +2550,20 @@ mod startup_failure_tests {
 
     #[test]
     fn refused_checkout_settings_are_logged_by_name() {
-        let (events, output) = fatal_events_for(CheckoutConfigError::UidEqualsBroker(1000).into());
+        let (events, output) = fatal_events_for(
+            CheckoutConfigError::UidEqualsService {
+                service: "broker",
+                uid: 1000,
+            }
+            .into(),
+        );
         assert_eq!(events.len(), 1, "{output}");
         let fields = &events[0]["fields"];
         assert_eq!(fields["reason"], "checkout_config");
-        assert_eq!(fields["reason_detail"], "uid_equals_broker");
+        assert_eq!(fields["reason_detail"], "uid_equals_service");
         assert_eq!(
             fields["reason_message"],
-            "checkout_uid must not equal Broker's effective UID (1000); run Checkout under its own account"
+            "BLOOM_CHECKOUT_UID or checkout_uid must not equal broker's effective UID (1000); run Checkout under its own account"
         );
     }
 
