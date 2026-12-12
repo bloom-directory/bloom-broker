@@ -215,7 +215,7 @@ pub struct AuthorizationInput {
     pub request: MachineSignRequest,
     /// Canonical public key of the account named by the approval terms,
     /// resolved from the Signer projection before authorization. Native
-    /// Solana claims bind their fee payer to it.
+    /// Solana and Bitcoin claims bind their signer key to it.
     pub expected_signer_public_key: Option<Vec<u8>>,
     pub reserved_at_ms: u64,
     pub observed_utc_ms: Option<u64>,

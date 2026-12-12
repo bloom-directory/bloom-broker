@@ -1921,12 +1921,13 @@ impl BrokerRpcService {
     }
 
     /// The canonical public key of the account named by `terms.key_ref`, when
-    /// that account is an Ed25519 child projected by the Signer.
+    /// that account is a projected Solana (Ed25519) or Bitcoin (BIP-84) child
+    /// projected by the Signer.
     ///
-    /// Returns `None` for terms whose key is not a projected Ed25519 account
-    /// — every non-Solana approval — so this stays a no-op for existing
-    /// flows. Native Solana verification refuses to proceed on `None` rather
-    /// than treating an unresolvable account as unconstrained.
+    /// Returns `None` for terms whose key is neither a projected Ed25519 nor a
+    /// projected Bitcoin BIP-84 account so existing EVM flows stay a no-op.
+    /// Native Solana and Bitcoin verification refuse to proceed on `None`
+    /// rather than treating an unresolvable account as unconstrained.
     async fn resolve_terms_signer_public_key(
         &self,
         terms: &bloom_broker_api::SealedApprovalTerms,

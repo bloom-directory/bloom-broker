@@ -348,9 +348,9 @@ pub(crate) fn wallet_accounts_to_machine(
     Ok(collection)
 }
 
-/// The production chain projection targets. EVM mainnet and Solana mainnet
-/// are the only configured families for `bip39-multicurve-v1`; a descriptor
-/// of any other profile fails closed at projection time.
+/// The production chain projection targets. EVM mainnet, Solana mainnet, and
+/// Bitcoin mainnet are the configured families for `bip39-multicurve-v1`; a
+/// descriptor of any other profile fails closed at projection time.
 pub(crate) fn production_chain_targets() -> [ChainProjectionTarget<'static>; 3] {
     [
         ChainProjectionTarget {

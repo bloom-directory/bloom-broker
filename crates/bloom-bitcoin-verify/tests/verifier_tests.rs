@@ -567,3 +567,64 @@ fn allows_32_input_sweep_and_rejects_33_inputs() {
         VerifyError::InvalidInputCount(33)
     );
 }
+
+#[test]
+fn rejects_inflated_prevout_value_as_missing_prev_tx() {
+    let dest = other_address();
+    let (tx, mut prev_txs, hashes, _) = build_tx_and_evidence(
+        vec![(401, 200_000)],
+        vec![
+            (addr_script(&dest), 120_000),
+            (addr_script(&sender_address()), 78_000),
+        ],
+    );
+    // Tamper with the previous transaction output value; its computed txid
+    // changes, so lookup by outpoint txid must fail closed with MissingPrevTx.
+    prev_txs[0].output[0].value = Amount::from_sat(500_000);
+    let evidence = serde_json::to_vec(&BitcoinTransferEvidence {
+        unsigned_tx_hex: serialize_hex(&tx),
+        prev_txs_hex: prev_txs.iter().map(serialize_hex).collect(),
+    })
+    .unwrap();
+    let err = verify_native_transfer(
+        &evidence,
+        test_pubkey(),
+        &dest,
+        120_000,
+        2_000,
+        &hashes,
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(err, VerifyError::MissingPrevTx(0));
+}
+
+#[test]
+fn rejects_sighashes_from_another_transaction() {
+    let dest = other_address();
+    let (_, _, _, evidence) = build_tx_and_evidence(
+        vec![(402, 200_000)],
+        vec![
+            (addr_script(&dest), 120_000),
+            (addr_script(&sender_address()), 78_000),
+        ],
+    );
+    let (_, _, other_hashes, _) = build_tx_and_evidence(
+        vec![(403, 200_000)],
+        vec![
+            (addr_script(&third_address()), 120_000),
+            (addr_script(&sender_address()), 78_000),
+        ],
+    );
+    let err = verify_native_transfer(
+        &evidence,
+        test_pubkey(),
+        &dest,
+        120_000,
+        2_000,
+        &other_hashes,
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(err, VerifyError::SighashMismatch(0));
+}

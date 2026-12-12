@@ -204,8 +204,10 @@ const OUTPUT_ACK_TTL_MS: u64 = 15 * 60 * 1_000;
 const REMOTE_PRECOMMIT_SESSION_MS: u64 = 5 * 60 * 1_000;
 const REMOTE_COOKIE_MAX_MS: u64 = 25 * 60 * 1_000;
 const CROSS_SURFACE_DEADLINE_MS: u64 = 10 * 60 * 1_000;
-// Version 3 stores compiled-reader manifests and legacy-policy removal diffs.
-// Released readers must refuse the store before interpreting those sessions.
+// Version 4 adds Bitcoin BIP-84 accounts and native Bitcoin transfer
+// verification on top of version 3's compiled-reader manifests and
+// legacy-policy removal diffs. Released readers must refuse the store before
+// interpreting those sessions.
 const CEREMONY_STORAGE_VERSION: i64 = 4;
 
 /// Compiled default bound on simultaneously live ceremony sessions. This is
