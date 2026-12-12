@@ -224,28 +224,28 @@ impl BrokerRpcService {
             self.require_network_containment()?;
         }
         match request {
-            Request::TravelerList(_) => Ok(Response::TravelerList(
+            Request::RecordList(_) => Ok(Response::RecordList(
                 self.ceremony
-                    .traveler_list()?
+                    .record_list()?
                     .into_iter()
-                    .map(translate_cards::traveler)
+                    .map(translate_cards::record)
                     .collect(),
             )),
-            Request::TravelerSave(request) => {
-                Ok(Response::TravelerSave(self.ceremony.prepare_card(
+            Request::RecordSave(request) => Ok(Response::RecordSave(self.ceremony.prepare_card(
+                request.operation_id,
+                bloom_signer_api::CardEffect::SaveRecord {
+                    record_id: request.record_id,
+                    record_kind: translate_cards::kind_to_signer(request.kind),
+                    label: request.label,
+                    origin: request.origin,
+                },
+                self.clock.now_ms(false)?,
+            )?)),
+            Request::RecordDelete(request) => {
+                Ok(Response::RecordDelete(self.ceremony.prepare_card(
                     request.operation_id,
-                    bloom_signer_api::CardEffect::SaveTraveler {
-                        traveler_id: request.traveler_id,
-                        label: request.label,
-                    },
-                    self.clock.now_ms(false)?,
-                )?))
-            }
-            Request::TravelerDelete(request) => {
-                Ok(Response::TravelerDelete(self.ceremony.prepare_card(
-                    request.operation_id,
-                    bloom_signer_api::CardEffect::DeleteTraveler {
-                        traveler_id: request.traveler_id,
+                    bloom_signer_api::CardEffect::DeleteRecord {
+                        record_id: request.record_id,
                     },
                     self.clock.now_ms(false)?,
                 )?))
@@ -2475,8 +2475,8 @@ fn machine_request_requires_containment(request: &MachineBrokerRequest) -> bool 
     matches!(
         request,
         Request::SealedApprovalPrepare(_)
-            | Request::TravelerSave(_)
-            | Request::TravelerDelete(_)
+            | Request::RecordSave(_)
+            | Request::RecordDelete(_)
             | Request::CardAdd(_)
             | Request::CardDelete(_)
             | Request::SealedApprovalRenew(_)
@@ -3105,7 +3105,7 @@ mod tests {
         assert_ne!(previous_broker.build_digest, current_broker.build_digest);
         assert_eq!(
             bloom_signer_api::SIGNER_API_CURRENT,
-            bloom_broker_api::ProtocolVersion::new(1, 6)
+            bloom_broker_api::ProtocolVersion::new(1, 7)
         );
         validate_signer_readiness(&previous_broker, &previous_signer).unwrap();
         validate_signer_readiness(&current_broker, &current_signer).unwrap();
