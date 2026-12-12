@@ -601,6 +601,7 @@ fn machine_responses() -> Vec<MachineBrokerResponse> {
             label: "Wife".into(),
             origin: None,
             fields: vec![RecordField::GivenName, RecordField::AddressLine1],
+            revision: "rev-wife-1".into(),
         }]),
         MachineBrokerResponse::RecordSave(custody_prepared.clone()),
         MachineBrokerResponse::RecordDelete(custody_prepared.clone()),
@@ -667,7 +668,7 @@ fn every_machine_broker_variant_matches_frozen_v1_frames() {
     assert_wire_digest(
         "machine responses",
         machine_responses(),
-        "54137ff0bfb9d959c156594ec50988d5dcd3a210a7f1774f8b4c1e719f965941",
+        "60adfa705d74e8a347d13d2abd6bd43729f82e210336e5d123efb2fa29c140e3",
     );
 }
 

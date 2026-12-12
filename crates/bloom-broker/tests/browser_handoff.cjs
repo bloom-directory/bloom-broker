@@ -219,10 +219,15 @@ renderCardReview({...session, expires_at_ms: now + 120000,
   assert(!lede.includes("3-digit"), lede);
   const bundleFacts = nodes.review.children[1].children;
   const bundleFact = name => bundleFacts[bundleFacts.findIndex(field => field.children[0] === name) + 1];
-  assert.equal(bundleFact("Receiving frames").children.join(""), "https://shop.example");
+  assert.equal(bundleFact("Receiving frames (saved details)").children.join(""), "https://shop.example");
+  assert.equal(bundleFact("Card frames").children.join(""), "typed only into the shop's page or a payment provider Bloom has reviewed");
   const sharedItems = bundleFact("Details shared").children[0].children.map(li => li.children.join(""));
   assert.deepEqual(sharedItems, ["Me: given name, family name, document number"]);
   const introText = nodes.review.children[0].children.join("");
+  assert.match(introText, /For 15 minutes Bloom may make one payment at this shop up to \$125\.00 \(USD\), and fill these details there\. The cart can still change\./);
   assert(!introText.includes("3-digit"), introText);
+  const missingPreview = nodes.review.children.find(n => n.className === "order-preview-missing" || n.attributes?.get?.("class") === "order-preview-missing");
+  assert(missingPreview, "expected missing-preview notice");
+  assert.equal(missingPreview.children.join(""), "Bloom could not show the shop's page. Approve only if you trust this order.");
   console.log("browser-handoff-ok");
 })().catch(error => { console.error(error); process.exitCode = 1; });

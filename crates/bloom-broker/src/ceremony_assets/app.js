@@ -1469,9 +1469,9 @@ function renderCardReview(session) {
     const [title, lede, button] = saving && login ? ["Save a login", "Enter the username and password once, privately. Agents see the label and the website, never the password.", "Save with passkey"]
       : saving && item ? ["Save an item", "Enter the value once, privately. Agents see the label, never the value.", "Save with passkey"]
       : saving ? ["Save your details", "Enter details once, privately. Agents can see the label and which fields are saved, but not their values.", "Save with passkey"]
-      : filling && item ? ["Fill a saved item", `Bloom types this saved item on ${effect.scope.origin}. The agent does not see it.` + (visible ? " For 30 minutes Bloom may type it into later forms on this website without asking again; a form inside a payment frame not named here asks once more." : "") + " This does not authorize payment.", "Fill with passkey"]
+      : filling && item ? ["Fill a saved item", `Bloom types this saved item on ${effect.scope.origin}. Bloom hides it from the agent's view of the page.` + (visible ? " For 30 minutes Bloom may type it into later forms on this website without asking again; a form inside a payment frame not named here asks once more." : "") + " This does not authorize payment.", "Fill with passkey"]
       : signIn ? ["Sign in", `Bloom types your password on ${effect.scope.origin} and signs in. The agent never sees the password. The agent then acts in your account there, and can read the username.`, "Sign in with passkey"]
-      : visible ? ["Fill your details", "Bloom fills these saved details on this website. After this, the agent can read these details on the page" + (hidesNumber ? ", except the document number, which Bloom hides from it" : "") + ". For 30 minutes Bloom also fills them into later forms on this website without asking again; a form inside a payment frame not named here asks once more. This does not authorize payment.", "Fill with passkey"]
+      : visible ? ["Fill your details", "Bloom fills these saved details on this website. After this, the agent can read these details on the page" + (hidesNumber ? ", except the document number; Bloom hides it from the agent's view of the page" : "") + ". For 30 minutes Bloom also fills them into later forms on this website without asking again; a form inside a payment frame not named here asks once more. This does not authorize payment.", "Fill with passkey"]
       : filling ? ["Autofill details", "Share only these saved fields with this website. This does not authorize payment.", "Autofill with passkey"]
       : ["Delete saved details", "Remove these saved details from Bloom. Existing bookings and accounts are unaffected.", "Delete with passkey"];
     document.getElementById("page-title").textContent = title;
@@ -1505,6 +1505,20 @@ function renderCardReview(session) {
   savedCardBrand = manifest.card?.brand;
   if (manifest.card) fact("Card", `${manifest.card.brand} ending ${manifest.card.last4} (“${manifest.card.label}”)`);
   if (effect.kind === "add") fact("Label", effect.label);
+  // ISO 4217 minor units (SIX list, 2026-09-17), not CLDR display digits.
+  const money = (minor, currency) => {
+    if (!Number.isSafeInteger(minor) || minor < 0) throw new Error("Invalid checkout amount");
+    const scale = ({
+      BIF:0,CLP:0,DJF:0,GNF:0,ISK:0,JPY:0,KMF:0,KRW:0,PYG:0,RWF:0,UGX:0,UYI:0,VND:0,VUV:0,XAF:0,XOF:0,XPF:0,
+      BHD:3,IQD:3,JOD:3,KWD:3,LYD:3,OMR:3,TND:3,
+      CLF:4,UYW:4,
+    })[currency] ?? 2;
+    const units = 10n ** BigInt(scale);
+    const exact = BigInt(minor);
+    return new Intl.NumberFormat("en", {style: "currency", currency, minimumFractionDigits: scale, maximumFractionDigits: scale})
+      .formatToParts(exact / units)
+      .map(part => part.type === "fraction" ? String(exact % units).padStart(scale, "0") : part.value).join("");
+  };
   if (effect.kind === "checkout" || effect.kind === "site_checkout") {
     const payment = effect.facts;
     const website = el("span");
@@ -1520,20 +1534,7 @@ function renderCardReview(session) {
     if (payment.total_minor === 0 && payment.renewal_minor) {
       document.getElementById("page-lede").textContent = "This charges nothing today. You are giving this merchant your card for the charges below; Bloom cannot cap what it takes later, and cancelling is done with the merchant.";
     }
-    // ISO 4217 minor units (SIX list, 2026-09-17), not CLDR display digits.
-    const scale = ({
-      BIF:0,CLP:0,DJF:0,GNF:0,ISK:0,JPY:0,KMF:0,KRW:0,PYG:0,RWF:0,UGX:0,UYI:0,VND:0,VUV:0,XAF:0,XOF:0,XPF:0,
-      BHD:3,IQD:3,JOD:3,KWD:3,LYD:3,OMR:3,TND:3,
-      CLF:4,UYW:4,
-    })[payment.currency] ?? 2;
-    const money = minor => {
-      if (!Number.isSafeInteger(minor) || minor < 0) throw new Error("Invalid checkout amount");
-      const units = 10n ** BigInt(scale);
-      const exact = BigInt(minor);
-      return new Intl.NumberFormat("en", {style: "currency", currency: payment.currency, minimumFractionDigits: scale, maximumFractionDigits: scale})
-        .formatToParts(exact / units)
-        .map(part => part.type === "fraction" ? String(exact % units).padStart(scale, "0") : part.value).join("");
-    };
+    const fmt = minor => money(minor, payment.currency);
     const amount = payment.total_minor;
     // A trial charges nothing today, so the figure that matters is the one
     // below it. Saying "$0.00" invites reading this as a free transaction
@@ -1541,14 +1542,14 @@ function renderCardReview(session) {
     const every = {day: "day", week: "week", month: "month", year: "year"}[payment.renewal_period];
     fact("Total", payment.total_minor === 0 && payment.renewal_minor && every
       ? `Nothing today (${payment.currency})`
-      : `${money(amount)} (${payment.currency})`);
+      : `${fmt(amount)} (${payment.currency})`);
     fact("Installments", payment.total_minor % payment.installments === 0
-      ? `${payment.installments} × ${money(amount / payment.installments)} = ${money(amount)}`
-      : `${payment.installments} payments totaling ${money(amount)}; individual installment amounts were not verified`);
+      ? `${payment.installments} × ${fmt(amount / payment.installments)} = ${fmt(amount)}`
+      : `${payment.installments} payments totaling ${fmt(amount)}; individual installment amounts were not verified`);
     // What the subscription costs later is the part a trial price hides, so
     // it goes next to the charge rather than behind the word "recurring".
     if (payment.renewal_minor && every) {
-      const renewal = money(payment.renewal_minor);
+      const renewal = fmt(payment.renewal_minor);
       fact("Recurring charge", payment.renewal_starts_on
         ? `${renewal} every ${every}, from ${payment.renewal_starts_on}`
         : `${renewal} every ${every}`);
@@ -1597,24 +1598,17 @@ function renderCardReview(session) {
     panelTitle.textContent = "Check your order";
     approve.textContent = "Approve & pay with passkey";
     document.getElementById("page-lede").textContent = `Bloom fills your saved card and the details below on this website. Enter your card security code below and tap Approve. ${visibilityNotice}`;
+    const maxMoney = money(effect.max_total_minor, effect.currency);
+    const capDisplay = `${maxMoney} (${effect.currency})`;
     const website = el("span");
     const domain = manifest.host;
     const index = domain ? effect.shop_origin.lastIndexOf(domain) : -1;
     if (index >= 0) website.append(effect.shop_origin.slice(0, index), el("strong", {}, domain), effect.shop_origin.slice(index + domain.length));
     else website.textContent = effect.shop_origin;
     fact("Store", website);
-    fact("Receiving frames", effect.shop_origin);
-    const scale = ({
-      BIF:0,CLP:0,DJF:0,GNF:0,ISK:0,JPY:0,KMF:0,KRW:0,PYG:0,RWF:0,UGX:0,UYI:0,VND:0,VUV:0,XAF:0,XOF:0,XPF:0,
-      BHD:3,IQD:3,JOD:3,KWD:3,LYD:3,OMR:3,TND:3,
-      CLF:4,UYW:4,
-    })[effect.currency] ?? 2;
-    const units = 10n ** BigInt(scale);
-    const exact = BigInt(effect.max_total_minor);
-    const maxMoney = new Intl.NumberFormat("en", {style: "currency", currency: effect.currency, minimumFractionDigits: scale, maximumFractionDigits: scale})
-      .formatToParts(exact / units)
-      .map(part => part.type === "fraction" ? String(exact % units).padStart(scale, "0") : part.value).join("");
-    fact("Max charge", `${maxMoney} (${effect.currency}) — Bloom refuses to pay more`);
+    fact("Receiving frames (saved details)", effect.shop_origin);
+    fact("Card frames", "typed only into the shop's page or a payment provider Bloom has reviewed");
+    fact("Max charge", `${capDisplay} — Bloom refuses to pay more`);
     if (bundleRecords.length) {
       const list = el("ul", {class: "bundle-record-fields"});
       for (const rec of bundleRecords) {
@@ -1625,15 +1619,26 @@ function renderCardReview(session) {
     } else {
       fact("Details shared", (effect.record_ids || []).join(", "));
     }
-    const intro = el("p", {class: "bundle-intro"}, "Check the fields being shared and the checkout screenshot below, enter your card security code, and tap Approve.");
+    const intro = el("p", {class: "bundle-intro"}, `For 15 minutes Bloom may make one payment at this shop up to ${capDisplay}, and fill these details there. The cart can still change.`);
     const image = el("img", {alt: "Merchant checkout page"});
     const preview = el("figure", {class: "order-preview", hidden: ""},
-      el("figcaption", {}, "Live checkout page — check the item, address, and total:"),
+      el("figcaption", {}, "Shop's page when this approval was prepared — the cart can still change:"),
       el("div", {class: "order-preview-frame"}, image));
+    const missingPreview = el("p", {class: "order-preview-missing", hidden: ""},
+      "Bloom could not show the shop's page. Approve only if you trust this order.");
     fetch(`/api/session/${session.ceremony_id}/order-preview`, {headers: authHeaders, credentials: "same-origin"})
       .then(response => response.ok ? response.blob() : null)
-      .then(blob => { if (!approvalTerminal && blob?.type === "image/jpeg") { orderPreviewUrl = URL.createObjectURL(blob); image.src = orderPreviewUrl; preview.hidden = false; } })
-      .catch(() => {});
+      .then(blob => {
+        if (approvalTerminal) return;
+        if (blob?.type === "image/jpeg") {
+          orderPreviewUrl = URL.createObjectURL(blob);
+          image.src = orderPreviewUrl;
+          preview.hidden = false;
+        } else {
+          missingPreview.hidden = false;
+        }
+      })
+      .catch(() => { if (!approvalTerminal) missingPreview.hidden = false; });
     const entered = el("section", {class: "order-fields", hidden: ""},
       el("h3", {}, "Details entered on the checkout page"));
     fetch(`/api/session/${session.ceremony_id}/order-fields`, {headers: authHeaders, credentials: "same-origin"})
@@ -1651,6 +1656,7 @@ function renderCardReview(session) {
       facts,
       entered,
       preview,
+      missingPreview,
       ...(effect.agent_description ? [el("details", {}, el("summary", {}, "Agent note (not verified by Bloom)"), el("p", {}, effect.agent_description))] : []),
     );
   } else if (effect.kind === "manual_checkout" && !effect.card_id) {
@@ -2609,8 +2615,9 @@ function cardFieldsInput(session) {
         const picked = document.getElementById("phone-country");
         const code = countryCode(picked.value);
         if (!code) {picked.focus();throw new CardFieldError("Choose the country of the phone number, or start the number with +.");}
-        // Most countries drop a leading 0 after the country code; Italy keeps it.
-        if (value.startsWith("0") && !["IT", "SM", "VA"].includes(code)) {field.focus();throw new CardFieldError("Leave out the leading 0, or type the whole number starting with +.");}
+        // Most countries drop a leading 0 after the country code; Italy and
+        // Côte d'Ivoire keep it.
+        if (value.startsWith("0") && !["IT", "SM", "VA", "CI"].includes(code)) {field.focus();throw new CardFieldError("Leave out the leading 0, or type the whole number starting with +.");}
         value = `+${CALLING_CODES.find(entry => entry[0] === code)[1]} ${value}`;
       }
       // Signer refuses these after the passkey; say so before it.
@@ -4483,14 +4490,17 @@ async function loadCeremony() {
     renderPreview(name);
     return;
   }
-  await cryptoSelfTest();
-  await purgeExpiredBrowserState();
+  const cryptoReady = cryptoSelfTest();
+  cryptoReady.catch(() => {});
+  const browserStatePurged = purgeExpiredBrowserState();
   let sessionPath = "/api/session";
   let session;
+  let sessionState = "";
   if (remoteCeremony) {
     let exchanged;
     if (token) {
       if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error("Invalid ceremony URL");
+      await cryptoReady;
       const exchange = await fetch("/api/session/exchange", {
         method: "POST", credentials: "same-origin",
         headers: {"content-type": "application/json"},
@@ -4498,6 +4508,7 @@ async function loadCeremony() {
       });
       token = "";
       if (!exchange.ok) throw new Error("Ceremony is unavailable");
+      sessionState = exchange.headers?.get("x-bloom-session-state") || "";
       exchanged = await exchange.json();
       // Only a fresh, authenticated exchange supplies this projection. Never
       // reuse a stored projection on reload; it may describe a completed flow.
@@ -4530,6 +4541,7 @@ async function loadCeremony() {
   if (!session) {
     const response = await fetch(sessionPath, {headers: authHeaders, credentials: "same-origin"});
     if (!response.ok) throw new Error("Ceremony is unavailable");
+    sessionState = response.headers?.get("x-bloom-session-state") || "";
     session = await response.json();
   }
   if (ceremonyId && ceremonyId !== session.ceremony_id) {
@@ -4537,22 +4549,26 @@ async function loadCeremony() {
   }
   ceremonyId = session.ceremony_id;
   if (!/^[0-9a-f]{64}$/.test(ceremonyId)) throw new Error("Invalid ceremony identity");
-  const priorResult = await fetch(`/api/session/${ceremonyId}/result`, {
-    headers: authHeaders, credentials: "same-origin", cache: "no-store"
-  });
-  if (priorResult.ok) {
-    const result = await priorResult.json();
-    if (result.encrypted_browser_result) outputRecipient = await outputRecipientFor(session, true);
-    return finishBrowserResult(session, result);
+  await cryptoReady;
+  if (sessionState !== "awaiting_user") {
+    const priorResult = await fetch(`/api/session/${ceremonyId}/result`, {
+      headers: authHeaders, credentials: "same-origin", cache: "no-store"
+    });
+    if (priorResult.ok) {
+      await browserStatePurged;
+      const result = await priorResult.json();
+      if (result.encrypted_browser_result) outputRecipient = await outputRecipientFor(session, true);
+      return finishBrowserResult(session, result);
+    }
+    if (opensWallet(session.ceremony_kind) && await showCreatedWallet(session)) {
+      approvalTerminal = true;
+      approve.hidden = true;
+      cancel.hidden = true;
+      statusNode.textContent = "Created.";
+      return;
+    }
+    if (priorResult.status !== 409) throw new Error("Ceremony is unavailable");
   }
-  if (opensWallet(session.ceremony_kind) && await showCreatedWallet(session)) {
-    approvalTerminal = true;
-    approve.hidden = true;
-    cancel.hidden = true;
-    statusNode.textContent = "Created.";
-    return;
-  }
-  if (priorResult.status !== 409) throw new Error("Ceremony is unavailable");
   if (session.cross_surface) return loadCrossSurface(session);
   const legacyPasskeyImport = session.ceremony_kind === "wallet_import" &&
     session.signer_contribution?.expected_input_class === "legacy_passkey_v1_prf";
@@ -4569,6 +4585,7 @@ async function loadCeremony() {
   ].includes(
     session.ceremony_kind
   ) && !scopedPetalKey) {
+    await browserStatePurged;
     outputRecipient = await outputRecipientFor(session);
     session = await mutate(`/api/session/${ceremonyId}/output-key`, {
       recipient_key: encodeUrl(outputRecipient.publicKey)
@@ -4587,9 +4604,17 @@ async function loadCeremony() {
   recordItem.hidden = recordEffect?.record_kind !== "item";
   recordPerson.hidden = !recordLogin.hidden || !recordItem.hidden;
   document.getElementById("record-legend").textContent = recordItem.hidden ? "Details to save" : "Item to save";
-  document.getElementById("record-replace-note").textContent = recordItem.hidden
-    ? "Saving again under this label replaces the details. Blank optional fields are forgotten."
-    : "Saving again under this label replaces the value.";
+  const replaceNote = document.getElementById("record-replace-note");
+  const existingRecord = session.review_manifest?.record;
+  if (existingRecord) {
+    replaceNote.textContent = recordItem.hidden
+      ? `Replaces: ${existingRecord.label}. Blank optional fields are forgotten.`
+      : `Replaces: ${existingRecord.label}.`;
+    replaceNote.hidden = false;
+  } else {
+    replaceNote.textContent = "";
+    replaceNote.hidden = true;
+  }
   cardCvcFields.hidden = !["checkout", "checkout_bundle"].includes(session.review_manifest?.card_effect?.kind);
   renderReview(session);
   recoveryFields.hidden = session.ceremony_kind !== "wallet_recovery";
@@ -4898,7 +4923,7 @@ async function finishBrowserResult(session, result) {
     clearInterval(expiryTimer);
     if (effect.kind === "save_record") statusNode.textContent = "Saved privately. You can close this page.";
     if (effect.kind === "delete_record") statusNode.textContent = "Deleted. You can close this page.";
-    if (effect.kind === "fill_record") statusNode.textContent = session.review_manifest.record?.kind === "login" ? "Approved. Bloom is signing in. The agent never sees the password." : session.review_manifest.record?.kind === "item" ? "Approved. Bloom is typing this item. The agent does not see it. No payment was approved." : effect.agent_visible ? "Approved. Bloom is filling these fields; the agent continues on the page. No payment was approved." : "Approved. Bloom is filling these fields privately. No payment was approved.";
+    if (effect.kind === "fill_record") statusNode.textContent = session.review_manifest.record?.kind === "login" ? "Approved. Bloom is signing in. The agent never sees the password." : session.review_manifest.record?.kind === "item" ? "Approved. Bloom is typing this item. Bloom hides it from the agent's view of the page. No payment was approved." : effect.agent_visible ? "Approved. Bloom is filling these fields; the agent continues on the page. No payment was approved." : "Approved. Bloom is filling these fields privately. No payment was approved.";
     cardFields.hidden = true;
     recordFields.hidden = true;
     cardCvcFields.hidden = true;
@@ -4908,8 +4933,8 @@ async function finishBrowserResult(session, result) {
     // For checkout_bundle, provide and open the live checkout view so the
     // claiming browser holds the session key if the merchant needs 3DS or review.
     if (effect.kind === "checkout_bundle") {
-      panelTitle.textContent = "Approved — Bloom is paying now";
-      statusNode.textContent = "Done here. Bloom is filling your saved details and paying once up to the approved maximum.";
+      panelTitle.textContent = "Approved — Bloom can now complete this checkout";
+      statusNode.textContent = "Done here. For 15 minutes Bloom may fill your saved details and make one payment at this shop up to the approved maximum.";
       for (const n of document.querySelectorAll(".expiry, .approve-by, #action-expiry")) n.hidden = true;
     }
     const agentFill = effect.kind === "fill_record" && (effect.agent_visible || session.review_manifest.record?.kind === "login");

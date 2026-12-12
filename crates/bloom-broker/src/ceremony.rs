@@ -4137,6 +4137,10 @@ async fn exchange_remote_fragment(
     } else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
+    response.headers_mut().insert(
+        "x-bloom-session-state",
+        HeaderValue::from_static(ceremony_state_name(snapshot.state)),
+    );
     response
 }
 
@@ -4249,6 +4253,17 @@ async fn token_image(
         .into_response()
 }
 
+fn session_projection_response(session: &BrowserSession) -> Response {
+    (
+        [(
+            "x-bloom-session-state",
+            HeaderValue::from_static(ceremony_state_name(session.state)),
+        )],
+        Json(&session.projection),
+    )
+        .into_response()
+}
+
 async fn read_session(
     State(broker): State<CeremonyBroker>,
     Path(ceremony_id): Path<String>,
@@ -4265,7 +4280,7 @@ async fn read_session(
     let Some(session) = sessions.get(&ceremony_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    Json(&session.projection).into_response()
+    session_projection_response(session)
 }
 
 async fn read_session_by_token(
@@ -4280,7 +4295,7 @@ async fn read_session_by_token(
     let Some(session) = sessions.get(&ceremony_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    Json(&session.projection).into_response()
+    session_projection_response(session)
 }
 
 async fn read_order_preview(

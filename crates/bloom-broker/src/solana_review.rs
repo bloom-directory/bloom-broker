@@ -6,8 +6,8 @@ mod tests;
 
 use crate::message_review::{MessageField, MessageReview};
 use bloom_broker_api::{
-    ApprovalPrepareRequest, ApprovalSelector, CryptoSuite, MachineSignRequest, ProtocolError,
-    ProtocolErrorCode, SealedApprovalTerms, SigningPayloads,
+    ApprovalPrepareRequest, ApprovalSelector, CryptoSuite, DeclaredFee, MachineSignRequest,
+    PetalUseClaim, ProtocolError, ProtocolErrorCode, SealedApprovalTerms, SigningPayloads,
 };
 use bloom_solana_clear_signing::{
     Pubkey,
@@ -16,6 +16,8 @@ use bloom_solana_clear_signing::{
 use sha2::{Digest, Sha256};
 
 pub(crate) const BINDING_FIELD: &str = "Transaction binding (recent blockhash excluded)";
+const COMPUTE_BUDGET_PROGRAM: &str = "ComputeBudget111111111111111111111111111111";
+const BASE_FEE_PER_SIGNATURE_LAMPORTS: u128 = 5_000;
 
 fn invalid(message: impl Into<String>) -> ProtocolError {
     ProtocolError::new(ProtocolErrorCode::SelectorMismatch, message)
@@ -98,7 +100,7 @@ pub(crate) fn prepare(
             "Pump review message differs from the prepared claim hash",
         ));
     }
-    let requested_priority_fee = priority_fee_budget(&reading);
+    let requested_priority_fee = validate_declared_fee(claim, &reading)?;
     let mut fields = vec![
         MessageField {
             path: BINDING_FIELD.into(),
@@ -254,21 +256,90 @@ fn sol_display(lamports: &str) -> String {
     }
 }
 
-fn priority_fee_budget(reading: &MessageReading) -> Option<u128> {
+/// Computes Broker's lower bound on the Solana network fee from the signed
+/// message: 5,000 lamports per required signature plus the compute-budget
+/// priority fee ceiling when both limit and price are present. Returns
+/// `(total_bound_lamports, priority_fee_ceiling)`.
+fn fee_bound_lamports(reading: &MessageReading) -> Result<(u128, Option<u128>), ProtocolError> {
+    let base = BASE_FEE_PER_SIGNATURE_LAMPORTS
+        .checked_mul(reading.signers.len() as u128)
+        .ok_or_else(|| invalid("Solana base fee overflows"))?;
     let mut limits = Vec::new();
     let mut prices = Vec::new();
     for instruction in &reading.instructions {
-        if instruction.name.as_deref() == Some("Compute budget · unit limit") {
-            limits.push(instruction.fields.first()?.value.parse::<u128>().ok()?);
+        if instruction.program.to_string() != COMPUTE_BUDGET_PROGRAM {
+            continue;
         }
-        if instruction.name.as_deref() == Some("Compute budget · unit price") {
-            prices.push(instruction.fields.first()?.value.parse::<u128>().ok()?);
+        match instruction.name.as_deref() {
+            Some("Compute budget · unit limit") => {
+                let value = instruction
+                    .fields
+                    .first()
+                    .and_then(|field| field.value.parse::<u128>().ok())
+                    .ok_or_else(|| invalid("Invalid compute-unit limit"))?;
+                limits.push(value);
+            }
+            Some("Compute budget · unit price") => {
+                let value = instruction
+                    .fields
+                    .first()
+                    .and_then(|field| field.value.parse::<u128>().ok())
+                    .ok_or_else(|| invalid("Invalid compute-unit price"))?;
+                prices.push(value);
+            }
+            _ => {
+                return Err(invalid(
+                    "Unsupported compute-budget instruction; Solana network fee cannot be bounded",
+                ));
+            }
         }
     }
-    if limits.len() != 1 || prices.len() != 1 {
-        return None;
+    match (limits.as_slice(), prices.as_slice()) {
+        ([], []) | ([_], []) => Ok((base, None)),
+        ([limit], [price]) => {
+            let priority = limit
+                .checked_mul(*price)
+                .ok_or_else(|| invalid("Solana priority fee overflows"))?
+                .div_ceil(1_000_000);
+            let total = base
+                .checked_add(priority)
+                .ok_or_else(|| invalid("Solana network fee bound overflows"))?;
+            Ok((total, Some(priority)))
+        }
+        ([], [_]) => Err(invalid(
+            "Compute-unit price without a compute-unit limit cannot be bounded",
+        )),
+        _ => Err(invalid(
+            "Duplicate compute-budget instructions; Solana network fee cannot be bounded",
+        )),
     }
-    Some((limits[0] * prices[0]).div_ceil(1_000_000))
+}
+
+/// Every Pump.fun Solana claim must declare a `solana`/`native` fee at or above
+/// Broker's bound from the signed message.
+fn validate_declared_fee(
+    claim: &PetalUseClaim,
+    reading: &MessageReading,
+) -> Result<Option<u128>, ProtocolError> {
+    let (bound, priority) = fee_bound_lamports(reading)?;
+    match &claim.declared_fee {
+        DeclaredFee::Fee {
+            chain,
+            asset,
+            amount,
+        } if chain.as_str() == "solana"
+            && asset == "native"
+            && amount
+                .as_str()
+                .parse::<alloy::primitives::U256>()
+                .is_ok_and(|declared| declared >= alloy::primitives::U256::from(bound)) =>
+        {
+            Ok(priority)
+        }
+        _ => Err(invalid(format!(
+            "the declared Solana network fee must be solana/native of at least {bound} lamports, Bloom's bound from the signed message"
+        ))),
+    }
 }
 
 pub(crate) fn verify_use(
@@ -295,6 +366,7 @@ pub(crate) fn verify_use(
         _ => return Err(invalid("Pump signing use requires exactly one message")),
     };
     let actual = reading(&payload.decode(), signer)?;
+    validate_declared_fee(claim, &actual)?;
     let bindings: Vec<_> = approved
         .fields
         .iter()
