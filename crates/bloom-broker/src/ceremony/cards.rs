@@ -664,7 +664,10 @@ impl CeremonyBroker {
                     .and_then(|slot| slot.lock().take())
                     .filter(|(expires, _, _)| *expires > now_ms);
                 let (receipt, output_aad) = match output {
-                    Some((_, receipt, aad)) => (Some(Box::new(receipt)), Some(Box::new(aad))),
+                    Some((_, receipt, aad)) => {
+                        status.state = CardOperationState::Succeeded;
+                        (Some(Box::new(receipt)), Some(Box::new(aad)))
+                    }
                     None => (
                         status.receipt.take(),
                         status.output_aad.take().map(Box::new),
