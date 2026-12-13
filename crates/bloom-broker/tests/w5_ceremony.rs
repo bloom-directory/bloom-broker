@@ -2055,7 +2055,17 @@ if (label(system) !== "To") throw new Error(label(system));
 const solanaAddress = "GWGW3TzM5dEDV38xK1F8chQJptJ6aywQkwksgfhKztEu";
 const mainnet = describeTransfer({{system_use_claim: {{...claim,
   chain_context: {{chain_family: "solana", genesis_hash: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"}}}}}});
+if (mainnet.networkIdentity !== "Solana mainnet") throw new Error(mainnet.networkIdentity);
 if (addressExplorer(mainnet.chainId, solanaAddress)?.url !== `https://solscan.io/account/${{solanaAddress}}`) throw new Error(mainnet.chainId);
+const devnet = describeTransfer({{system_use_claim: {{...claim,
+  chain_context: {{chain_family: "solana", genesis_hash: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"}}}}}});
+if (devnet.networkIdentity !== "Solana devnet (test network)") throw new Error(devnet.networkIdentity);
+if (addressExplorer(devnet.chainId, solanaAddress)) throw new Error("devnet cluster links to mainnet");
+const unknown = describeTransfer({{system_use_claim: {{...claim,
+  chain_context: {{chain_family: "solana", genesis_hash: "local-validator-genesis"}}}}}});
+if (unknown.networkIdentity !== "Solana (unrecognised network)") throw new Error(unknown.networkIdentity);
+if (addressExplorer(unknown.chainId, solanaAddress)) throw new Error("unknown cluster links to mainnet");
+if (chainLabel("solana") !== "Solana") throw new Error(chainLabel("solana"));
 if (addressExplorer(system.chainId, solanaAddress)) throw new Error("unbound cluster links to mainnet");
 process.stdout.write("ok");
 "#

@@ -322,8 +322,13 @@ function startExpiry(session, node) {
 
 function chainLabel(chain, ctx) {
   if (chain === "solana") {
-    return ctx?.genesis_hash === "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
-      ? "Solana mainnet" : "Solana";
+    if (ctx?.genesis_hash === "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d") {
+      return "Solana mainnet";
+    }
+    if (ctx?.genesis_hash === "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG") {
+      return "Solana devnet (test network)";
+    }
+    return ctx?.genesis_hash ? "Solana (unrecognised network)" : "Solana";
   }
   if (chain === "bitcoin") {
     return ctx?.genesis_hash === "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
