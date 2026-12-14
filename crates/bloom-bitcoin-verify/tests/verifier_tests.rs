@@ -10,7 +10,8 @@ use bitcoin::{
     TxIn, TxOut, Witness,
 };
 use bloom_bitcoin_verify::{
-    BitcoinTransferEvidence, MAX_FEE_SATS, VerifyError, verify_native_transfer,
+    BitcoinTransferEvidence, MAX_FEE_RATE_SAT_VB, MAX_FEE_SATS, MIN_FEE_RATE_SAT_VB, VerifyError,
+    verify_native_transfer,
 };
 
 fn test_pubkey() -> [u8; 33] {
@@ -627,4 +628,209 @@ fn rejects_sighashes_from_another_transaction() {
     )
     .unwrap_err();
     assert_eq!(err, VerifyError::SighashMismatch(0));
+}
+
+#[test]
+fn enforces_fee_rate_bounds_at_1_and_500_sat_vb() {
+    let dest = other_address();
+    // 1-input, 2-output P2WPKH tx: base = 113 bytes, weight = 4*113 + 2 + 108 = 562,
+    // estimated_vbytes = ceil(562 / 4) = 141 vB.
+    let vbytes = 141u64;
+    let total_in = 500_000u64;
+    let amount = 100_000u64;
+
+    let check = |tag: u32, fee: u64| {
+        let change = total_in - amount - fee;
+        let (_, _, hashes, evidence) = build_tx_and_evidence(
+            vec![(tag, total_in)],
+            vec![
+                (addr_script(&dest), amount),
+                (addr_script(&sender_address()), change),
+            ],
+        );
+        verify_native_transfer(&evidence, test_pubkey(), &dest, amount, fee, &hashes, None)
+    };
+
+    // Exact lower bound (1 sat/vB) passes; 1 sat below fails.
+    let min_fee = vbytes * MIN_FEE_RATE_SAT_VB;
+    let verified_min = check(501, min_fee).unwrap();
+    assert_eq!(verified_min.estimated_vbytes, vbytes);
+    assert_eq!(
+        check(502, min_fee - 1).unwrap_err(),
+        VerifyError::FeeRateOutOfBounds {
+            fee_sats: min_fee - 1,
+            vbytes,
+        }
+    );
+
+    // Exact upper bound (500 sat/vB) passes; 1 sat above fails.
+    let max_fee = vbytes * MAX_FEE_RATE_SAT_VB;
+    let verified_max = check(503, max_fee).unwrap();
+    assert_eq!(verified_max.estimated_vbytes, vbytes);
+    assert_eq!(
+        check(504, max_fee + 1).unwrap_err(),
+        VerifyError::FeeRateOutOfBounds {
+            fee_sats: max_fee + 1,
+            vbytes,
+        }
+    );
+}
+
+#[test]
+fn rejects_dust_output_at_293_sats_and_accepts_294_sats() {
+    let dest = other_address();
+    let total_in = 200_000u64;
+    let fee = 2_000u64;
+
+    // P2WPKH dust threshold is 294 sats: 293 fails, 294 passes.
+    let (_, _, hashes_293, ev_293) = build_tx_and_evidence(
+        vec![(505, total_in)],
+        vec![
+            (addr_script(&dest), 293),
+            (addr_script(&sender_address()), total_in - fee - 293),
+        ],
+    );
+    assert_eq!(
+        verify_native_transfer(&ev_293, test_pubkey(), &dest, 293, fee, &hashes_293, None)
+            .unwrap_err(),
+        VerifyError::DustOutput {
+            index: 0,
+            value: 293,
+            dust: 294,
+        }
+    );
+
+    let (_, _, hashes_294, ev_294) = build_tx_and_evidence(
+        vec![(506, total_in)],
+        vec![
+            (addr_script(&dest), 294),
+            (addr_script(&sender_address()), total_in - fee - 294),
+        ],
+    );
+    let verified =
+        verify_native_transfer(&ev_294, test_pubkey(), &dest, 294, fee, &hashes_294, None).unwrap();
+    assert_eq!(verified.amount_sats, 294);
+}
+
+#[test]
+fn rejects_invalid_prev_out_index() {
+    let dest = other_address();
+    let signer_pk = CompressedPublicKey::from_slice(&test_pubkey()).unwrap();
+    let own_script = ScriptBuf::new_p2wpkh(&signer_pk.wpubkey_hash());
+    let prev = funding_tx(507, own_script, 200_000);
+    let tx = Transaction {
+        version: Version::TWO,
+        lock_time: LockTime::ZERO,
+        input: vec![TxIn {
+            previous_output: OutPoint {
+                txid: prev.compute_txid(),
+                vout: 1, // prev only has output 0
+            },
+            script_sig: ScriptBuf::new(),
+            sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
+            witness: Witness::new(),
+        }],
+        output: vec![TxOut {
+            value: Amount::from_sat(198_000),
+            script_pubkey: addr_script(&dest),
+        }],
+    };
+    let hashes = compute_hashes(&tx, &[200_000]);
+    let evidence = serde_json::to_vec(&BitcoinTransferEvidence {
+        unsigned_tx_hex: serialize_hex(&tx),
+        prev_txs_hex: vec![serialize_hex(&prev)],
+    })
+    .unwrap();
+    assert_eq!(
+        verify_native_transfer(
+            &evidence,
+            test_pubkey(),
+            &dest,
+            198_000,
+            2_000,
+            &hashes,
+            None,
+        )
+        .unwrap_err(),
+        VerifyError::InvalidPrevOutIndex { index: 0, vout: 1 }
+    );
+}
+
+#[test]
+fn rejects_payload_digest_mismatch() {
+    let dest = other_address();
+    let (_, _, hashes, evidence) = build_tx_and_evidence(
+        vec![(508, 200_000)],
+        vec![
+            (addr_script(&dest), 120_000),
+            (addr_script(&sender_address()), 78_000),
+        ],
+    );
+    assert_eq!(
+        verify_native_transfer(
+            &evidence,
+            test_pubkey(),
+            &dest,
+            120_000,
+            2_000,
+            &hashes,
+            Some([0u8; 32]),
+        )
+        .unwrap_err(),
+        VerifyError::PayloadDigestMismatch
+    );
+}
+
+#[test]
+fn rejects_non_canonical_transaction_and_prev_tx_encodings() {
+    let dest = other_address();
+    let (tx, prev_txs, hashes, _) = build_tx_and_evidence(
+        vec![(509, 200_000)],
+        vec![
+            (addr_script(&dest), 120_000),
+            (addr_script(&sender_address()), 78_000),
+        ],
+    );
+    // `bitcoin` 0.32's `deserialize_hex` already rejects trailing bytes,
+    // non-minimal VarInts, and empty-witness segwit encodings as decode errors;
+    // `verifier.rs`'s serialize round-trip check is defense-in-depth.
+    let trailing_tx = format!("{}00", serialize_hex(&tx));
+    let trailing_prev = format!("{}00", serialize_hex(&prev_txs[0]));
+
+    // Replace 1-byte input count (`01` at byte offset 4) with non-minimal VarInt (`fd0100`).
+    let mut non_minimal_varint_tx = serialize_hex(&tx);
+    assert_eq!(&non_minimal_varint_tx[8..10], "01");
+    non_minimal_varint_tx.replace_range(8..10, "fd0100");
+
+    for bad_tx in [trailing_tx, non_minimal_varint_tx] {
+        let ev = serde_json::to_vec(&BitcoinTransferEvidence {
+            unsigned_tx_hex: bad_tx,
+            prev_txs_hex: prev_txs.iter().map(serialize_hex).collect(),
+        })
+        .unwrap();
+        let err = verify_native_transfer(&ev, test_pubkey(), &dest, 120_000, 2_000, &hashes, None)
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                VerifyError::MalformedTransaction(_) | VerifyError::NonCanonicalTransaction
+            ),
+            "unexpected error for non-canonical tx: {err:?}"
+        );
+    }
+
+    let ev = serde_json::to_vec(&BitcoinTransferEvidence {
+        unsigned_tx_hex: serialize_hex(&tx),
+        prev_txs_hex: vec![trailing_prev],
+    })
+    .unwrap();
+    let err = verify_native_transfer(&ev, test_pubkey(), &dest, 120_000, 2_000, &hashes, None)
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            VerifyError::MalformedPrevTx { index: 0, .. } | VerifyError::NonCanonicalPrevTx(0)
+        ),
+        "unexpected error for non-canonical prev_tx: {err:?}"
+    );
 }

@@ -2,7 +2,7 @@
 
 Run `bash scripts/test-released-policy-upgrade.sh` with
 `BLOOM_RELEASED_BROKER_FIXTURE_ROOT` pointing at an owned checkout of
-Broker `4885a77f7741f63aa04b131d091039716b14dffc`,
+Broker `0b885a335df041faf977f36f908916ba092274b7`,
 branch `released-policy-fixture`. Its only changes from released Broker
 `9f394aebbc9c04a6031de31a12385e5485f8ca9b` are fixture hooks in
 w5_ceremony.rs; the script verifies its production/API sources and dependency
