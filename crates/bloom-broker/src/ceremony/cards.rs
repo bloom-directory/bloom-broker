@@ -61,6 +61,15 @@ pub struct OrderField {
     pub value: String,
 }
 const MAX_ORDER_FIELDS: usize = 60;
+/// JavaScript `Number.MAX_SAFE_INTEGER`, matching `CheckoutFacts::validate`.
+const MAX_SAFE_MINOR_UNITS: u64 = 9_007_199_254_740_991;
+
+fn checked_bundle_cap(max_total_minor: u64) -> Result<u64, ProtocolError> {
+    if max_total_minor == 0 || max_total_minor > MAX_SAFE_MINOR_UNITS {
+        return Err(kind_mismatch());
+    }
+    Ok(max_total_minor)
+}
 
 #[cfg(test)]
 mod tests {
@@ -151,6 +160,18 @@ mod tests {
         assert!(!check("Booking", "Ref 4111111111111111 seat"));
         assert!(check("Booking", "Ref 4111111111111112 seat"));
         assert!(check("Passengers", "2"));
+    }
+
+    #[test]
+    fn bundle_cap_rejects_zero_and_unsafe_js_integers() {
+        assert!(checked_bundle_cap(0).is_err());
+        assert_eq!(checked_bundle_cap(1).unwrap(), 1);
+        assert_eq!(
+            checked_bundle_cap(MAX_SAFE_MINOR_UNITS).unwrap(),
+            MAX_SAFE_MINOR_UNITS
+        );
+        assert!(checked_bundle_cap(MAX_SAFE_MINOR_UNITS + 1).is_err());
+        assert!(checked_bundle_cap(u64::MAX).is_err());
     }
 }
 
@@ -276,6 +297,24 @@ pub enum CheckoutIntakeRequest {
         #[serde(default)]
         order_fields: Vec<OrderField>,
     },
+    /// Authorize one shopping purchase in a single passkey tap: release the
+    /// named person/item records and saved card (with CVC) for `shop_origin`,
+    /// capped at `max_total_minor` in `currency`.
+    Bundle {
+        operation_id: OperationId,
+        card_id: Token,
+        record_ids: Vec<Token>,
+        shop_origin: String,
+        max_total_minor: u64,
+        currency: String,
+        recipient_key: Base64UrlBytes,
+        agent_description: String,
+        challenge_url: String,
+        #[serde(default)]
+        order_preview: Option<Base64UrlBytes>,
+        #[serde(default)]
+        order_fields: Vec<OrderField>,
+    },
     /// Without a card, the human takes over the browser for a login or code.
     Manual {
         operation_id: OperationId,
@@ -378,6 +417,12 @@ impl CeremonyBroker {
         effect: CardEffect,
         now_ms: u64,
     ) -> Result<CustodyPrepareResponse, ProtocolError> {
+        if let CardEffect::CheckoutBundle {
+            max_total_minor, ..
+        } = &effect
+        {
+            checked_bundle_cap(*max_total_minor)?;
+        }
         self.expire_sessions(now_ms)?;
         let surface = self
             .select_surface(CeremonySurfaceSelection::Local)?
@@ -422,13 +467,26 @@ impl CeremonyBroker {
                         .ok()
                         .and_then(|u| u.host_str().map(str::to_owned))
                 }
+                CardEffect::CheckoutBundle { shop_origin, .. } => url::Url::parse(shop_origin)
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_owned)),
                 _ => None,
             };
             let record = match request.effect.record_id() {
                 Some(id) => self.record_list()?.into_iter().find(|r| &r.record_id == id),
                 None => None,
             };
-            let review = serde_json::json!({"card_effect":request.effect, "card":card, "record":record, "host":host});
+            let bundle_records: Vec<bloom_signer_api::RecordPublic> = match &request.effect {
+                CardEffect::CheckoutBundle { record_ids, .. } => {
+                    let all = self.record_list()?;
+                    record_ids
+                        .iter()
+                        .filter_map(|id| all.iter().find(|r| &r.record_id == id).cloned())
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
+            let review = serde_json::json!({"card_effect":request.effect, "card":card, "record":record, "bundle_records":bundle_records, "host":host});
             let origin = self.origin_for_surface(&prepared.contribution.surface)?;
             let contribution_digest = prepared
                 .contribution
@@ -550,6 +608,39 @@ impl CeremonyBroker {
                     now_ms,
                 )
             }
+            CheckoutIntakeRequest::Bundle {
+                operation_id,
+                card_id,
+                record_ids,
+                shop_origin,
+                max_total_minor,
+                currency,
+                recipient_key,
+                agent_description,
+                challenge_url,
+                order_preview,
+                order_fields,
+            } => {
+                let max_total_minor = checked_bundle_cap(max_total_minor)?;
+                let order_preview = order_preview_bytes(order_preview)?;
+                let order_fields = checked_order_fields(order_fields)?;
+                self.prepare_checkout_channel(
+                    operation_id,
+                    CardEffect::CheckoutBundle {
+                        card_id,
+                        record_ids,
+                        shop_origin,
+                        max_total_minor,
+                        currency,
+                        recipient_key,
+                        agent_description,
+                    },
+                    challenge_url,
+                    order_preview,
+                    order_fields,
+                    now_ms,
+                )
+            }
             CheckoutIntakeRequest::Manual {
                 operation_id,
                 card_id,
@@ -601,7 +692,10 @@ impl CeremonyBroker {
                     .and_then(|slot| slot.lock().take())
                     .filter(|(expires, _, _)| *expires > now_ms);
                 let (receipt, output_aad) = match output {
-                    Some((_, receipt, aad)) => (Some(Box::new(receipt)), Some(Box::new(aad))),
+                    Some((_, receipt, aad)) => {
+                        status.state = CardOperationState::Succeeded;
+                        (Some(Box::new(receipt)), Some(Box::new(aad)))
+                    }
                     None => (
                         status.receipt.take(),
                         status.output_aad.take().map(Box::new),

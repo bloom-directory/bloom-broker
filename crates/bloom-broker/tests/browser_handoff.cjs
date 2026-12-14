@@ -190,5 +190,62 @@ renderCardReview({...session, expires_at_ms: now + 120000,
   renderCardReview({...checkout, review_manifest: {...checkout.review_manifest, card: {brand: "Amex", last4: "0005", label: "Test"}}});
   assert(CARD_CHECKS["card-cvc"]("123").error);
   assert.equal(CARD_CHECKS["card-cvc"]("1234").value, "1234");
+
+  // CheckoutBundle renders per-record fields, receiving frame scope, and agent visibility notice without "3-digit" copy.
+  const bundleSession = {
+    ...session,
+    expires_at_ms: now + 120000,
+    review_manifest: {
+      host: "shop.example",
+      card: {brand: "Amex", last4: "0005", label: "Travel"},
+      bundle_records: [
+        {record_id: "self", kind: "person", label: "Me", fields: ["given_name", "family_name", "document_number"]},
+      ],
+      card_effect: {
+        kind: "checkout_bundle",
+        card_id: "card-one",
+        record_ids: ["self"],
+        shop_origin: "https://shop.example",
+        max_total_minor: 12500,
+        currency: "USD",
+        agent_description: "Book flight",
+      },
+    },
+  };
+  renderCardReview(bundleSession);
+  const lede = nodes["page-lede"].textContent;
+  assert.match(lede, /agent can read these filled details on https:\/\/shop\.example/);
+  assert.match(lede, /except the document number, which Bloom hides from it/);
+  assert(!lede.includes("3-digit"), lede);
+  const bundleFacts = nodes.review.children[1].children;
+  const bundleFact = name => bundleFacts[bundleFacts.findIndex(field => field.children[0] === name) + 1];
+  assert.equal(bundleFact("Receiving frames (saved details)").children.join(""), "https://shop.example");
+  assert.equal(bundleFact("Card frames").children.join(""), "typed only into the shop's page or a payment provider Bloom has reviewed");
+  const sharedItems = bundleFact("Details shared").children[0].children.map(li => li.children.join(""));
+  assert.deepEqual(sharedItems, ["Me: given name, family name, document number"]);
+  const introText = nodes.review.children[0].children.join("");
+  assert.match(introText, /For 15 minutes Bloom may make one payment at this shop up to \$125\.00 \(USD\), and fill these details there\. The cart can still change\./);
+  assert(!introText.includes("3-digit"), introText);
+  const missingPreview = nodes.review.children.find(n => n.className === "order-preview-missing" || n.attributes?.get?.("class") === "order-preview-missing");
+  assert(missingPreview, "expected missing-preview notice");
+  assert.equal(missingPreview.children.join(""), "Bloom could not show the shop's page. Approve only if you trust this order.");
+
+  // Invalid bundle cap renders a clear error and disables approval instead of crashing load().
+  nodes.approve.disabled = false;
+  nodes["form-error"].hidden = true;
+  nodes["form-error"].textContent = "";
+  renderCardReview({
+    ...bundleSession,
+    review_manifest: {
+      ...bundleSession.review_manifest,
+      card_effect: {...bundleSession.review_manifest.card_effect, max_total_minor: 9007199254740992},
+    },
+  });
+  const badFacts = nodes.review.children[1].children;
+  const badCap = badFacts[badFacts.findIndex(field => field.children[0] === "Max charge") + 1].children.join("");
+  assert.match(badCap, /invalid amount \(USD\)/);
+  assert.equal(nodes.approve.disabled, true);
+  assert.equal(nodes["form-error"].hidden, false);
+  assert.match(nodes["form-error"].textContent, /Invalid checkout amount/);
   console.log("browser-handoff-ok");
 })().catch(error => { console.error(error); process.exitCode = 1; });
