@@ -4852,3 +4852,87 @@ fn bitcoin_system_transfer_authorizes_through_broker_and_blocks_unclaimed_bitcoi
     let decision = harness.authority.authorize(&authorized).unwrap();
     assert_eq!(decision.ordered_hashes, ordered_hashes);
 }
+
+#[test]
+fn check_system_claim_destinations_enforces_policy_and_snapshot_before_ceremony() {
+    let harness = Harness::new();
+    let policy = harness.policy_snapshot(1);
+    let (_, mut solana_claim) = solana_message_and_claim(ClaimAssurance::ProofVerified {
+        verifier_id: token(SOLANA_SYSTEM_TRANSFER_VERIFIER_ID),
+        verifier_digest: Digest32::from_bytes(SOLANA_SYSTEM_TRANSFER_VERIFIER_DIGEST_BYTES),
+        proof_digest: digest(96),
+    });
+
+    // Allowed Solana destination passes.
+    harness
+        .authority
+        .check_system_claim_destinations(
+            &harness.wallet,
+            policy.version.clone(),
+            &policy.policy_digest,
+            &solana_claim,
+        )
+        .expect("allowed Solana destination should pass pre-ceremony check");
+
+    // Stale policy version is rejected before ceremony.
+    let stale_err = error_code(
+        harness
+            .authority
+            .check_system_claim_destinations(
+                &harness.wallet,
+                DecimalU64::new(2),
+                &policy.policy_digest,
+                &solana_claim,
+            )
+            .unwrap_err(),
+    );
+    assert!(
+        stale_err.contains("POLICY_SNAPSHOT_MISMATCH"),
+        "expected POLICY_SNAPSHOT_MISMATCH, got {stale_err}"
+    );
+
+    // Out-of-policy Solana destination is rejected before ceremony.
+    let disallowed_sol = bloom_solana_verify::Pubkey::from_bytes([0x44; 32]).to_string();
+    solana_claim.declared_destinations = vec![DeclaredDestination {
+        chain: token("solana"),
+        destination: disallowed_sol.clone(),
+    }];
+    let sol_err = error_code(
+        harness
+            .authority
+            .check_system_claim_destinations(
+                &harness.wallet,
+                policy.version.clone(),
+                &policy.policy_digest,
+                &solana_claim,
+            )
+            .unwrap_err(),
+    );
+    assert!(
+        sol_err.contains("DESTINATION_NOT_ALLOWED") && sol_err.contains(&disallowed_sol),
+        "expected DESTINATION_NOT_ALLOWED for Solana, got {sol_err}"
+    );
+
+    // Out-of-policy Bitcoin destination is rejected before ceremony.
+    let mut btc_claim = solana_claim;
+    let disallowed_btc = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+    btc_claim.declared_destinations = vec![DeclaredDestination {
+        chain: token("bitcoin"),
+        destination: disallowed_btc.into(),
+    }];
+    let btc_err = error_code(
+        harness
+            .authority
+            .check_system_claim_destinations(
+                &harness.wallet,
+                policy.version.clone(),
+                &policy.policy_digest,
+                &btc_claim,
+            )
+            .unwrap_err(),
+    );
+    assert!(
+        btc_err.contains("DESTINATION_NOT_ALLOWED") && btc_err.contains(disallowed_btc),
+        "expected DESTINATION_NOT_ALLOWED for Bitcoin, got {btc_err}"
+    );
+}
