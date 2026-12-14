@@ -61,6 +61,15 @@ pub struct OrderField {
     pub value: String,
 }
 const MAX_ORDER_FIELDS: usize = 60;
+/// JavaScript `Number.MAX_SAFE_INTEGER`, matching `CheckoutFacts::validate`.
+const MAX_SAFE_MINOR_UNITS: u64 = 9_007_199_254_740_991;
+
+fn checked_bundle_cap(max_total_minor: u64) -> Result<u64, ProtocolError> {
+    if max_total_minor == 0 || max_total_minor > MAX_SAFE_MINOR_UNITS {
+        return Err(kind_mismatch());
+    }
+    Ok(max_total_minor)
+}
 
 #[cfg(test)]
 mod tests {
@@ -151,6 +160,18 @@ mod tests {
         assert!(!check("Booking", "Ref 4111111111111111 seat"));
         assert!(check("Booking", "Ref 4111111111111112 seat"));
         assert!(check("Passengers", "2"));
+    }
+
+    #[test]
+    fn bundle_cap_rejects_zero_and_unsafe_js_integers() {
+        assert!(checked_bundle_cap(0).is_err());
+        assert_eq!(checked_bundle_cap(1).unwrap(), 1);
+        assert_eq!(
+            checked_bundle_cap(MAX_SAFE_MINOR_UNITS).unwrap(),
+            MAX_SAFE_MINOR_UNITS
+        );
+        assert!(checked_bundle_cap(MAX_SAFE_MINOR_UNITS + 1).is_err());
+        assert!(checked_bundle_cap(u64::MAX).is_err());
     }
 }
 
@@ -396,6 +417,12 @@ impl CeremonyBroker {
         effect: CardEffect,
         now_ms: u64,
     ) -> Result<CustodyPrepareResponse, ProtocolError> {
+        if let CardEffect::CheckoutBundle {
+            max_total_minor, ..
+        } = &effect
+        {
+            checked_bundle_cap(*max_total_minor)?;
+        }
         self.expire_sessions(now_ms)?;
         let surface = self
             .select_surface(CeremonySurfaceSelection::Local)?
@@ -594,6 +621,7 @@ impl CeremonyBroker {
                 order_preview,
                 order_fields,
             } => {
+                let max_total_minor = checked_bundle_cap(max_total_minor)?;
                 let order_preview = order_preview_bytes(order_preview)?;
                 let order_fields = checked_order_fields(order_fields)?;
                 self.prepare_checkout_channel(

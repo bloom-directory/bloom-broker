@@ -1126,6 +1126,28 @@ async fn checkout_bundle_populates_bundle_records_and_enforces_check_fill() {
         CheckoutIntakeResponse::Error { .. }
     ));
 
+    // Cap above JavaScript Number.MAX_SAFE_INTEGER is rejected at intake.
+    assert!(matches!(
+        card_intake(
+            &socket,
+            CheckoutIntakeRequest::Bundle {
+                operation_id: operation("c6"),
+                card_id: card_id.clone(),
+                record_ids: vec![Token::new("traveler").unwrap()],
+                shop_origin: "https://shop.example".into(),
+                max_total_minor: 9_007_199_254_740_992,
+                currency: "USD".into(),
+                recipient_key: recipient.public_key().clone(),
+                agent_description: "Book flight".into(),
+                challenge_url: "http://127.0.0.1:28740/private?token=bundle".into(),
+                order_preview: None,
+                order_fields: Vec::new(),
+            },
+        )
+        .await,
+        CheckoutIntakeResponse::Error { .. }
+    ));
+
     // Person record + card bundle populates bundle_records in review_manifest and releases once.
     let prepared = match card_intake(
         &socket,

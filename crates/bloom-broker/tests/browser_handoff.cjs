@@ -229,5 +229,23 @@ renderCardReview({...session, expires_at_ms: now + 120000,
   const missingPreview = nodes.review.children.find(n => n.className === "order-preview-missing" || n.attributes?.get?.("class") === "order-preview-missing");
   assert(missingPreview, "expected missing-preview notice");
   assert.equal(missingPreview.children.join(""), "Bloom could not show the shop's page. Approve only if you trust this order.");
+
+  // Invalid bundle cap renders a clear error and disables approval instead of crashing load().
+  nodes.approve.disabled = false;
+  nodes["form-error"].hidden = true;
+  nodes["form-error"].textContent = "";
+  renderCardReview({
+    ...bundleSession,
+    review_manifest: {
+      ...bundleSession.review_manifest,
+      card_effect: {...bundleSession.review_manifest.card_effect, max_total_minor: 9007199254740992},
+    },
+  });
+  const badFacts = nodes.review.children[1].children;
+  const badCap = badFacts[badFacts.findIndex(field => field.children[0] === "Max charge") + 1].children.join("");
+  assert.match(badCap, /invalid amount \(USD\)/);
+  assert.equal(nodes.approve.disabled, true);
+  assert.equal(nodes["form-error"].hidden, false);
+  assert.match(nodes["form-error"].textContent, /Invalid checkout amount/);
   console.log("browser-handoff-ok");
 })().catch(error => { console.error(error); process.exitCode = 1; });

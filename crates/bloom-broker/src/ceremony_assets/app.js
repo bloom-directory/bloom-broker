@@ -1519,6 +1519,50 @@ function renderCardReview(session) {
       .formatToParts(exact / units)
       .map(part => part.type === "fraction" ? String(exact % units).padStart(scale, "0") : part.value).join("");
   };
+  let invalidAmount = false;
+  const formatMoney = (minor, currency) => {
+    try {
+      return money(minor, currency);
+    } catch {
+      invalidAmount = true;
+      return "invalid amount";
+    }
+  };
+  const attachOrderPreview = ({caption, missingNotice, fieldsHeading, fieldsNote}) => {
+    const image = el("img", {alt: "Merchant checkout page"});
+    const preview = el("figure", {class: "order-preview", hidden: ""},
+      el("figcaption", {}, caption),
+      el("div", {class: "order-preview-frame"}, image));
+    const missingPreview = missingNotice
+      ? el("p", {class: "order-preview-missing", hidden: ""}, missingNotice)
+      : null;
+    fetch(`/api/session/${session.ceremony_id}/order-preview`, {headers: authHeaders, credentials: "same-origin"})
+      .then(response => response.ok ? response.blob() : null)
+      .then(blob => {
+        if (approvalTerminal) return;
+        if (blob?.type === "image/jpeg") {
+          orderPreviewUrl = URL.createObjectURL(blob);
+          image.src = orderPreviewUrl;
+          preview.hidden = false;
+        } else if (missingPreview) {
+          missingPreview.hidden = false;
+        }
+      })
+      .catch(() => { if (!approvalTerminal && missingPreview) missingPreview.hidden = false; });
+    const entered = el("section", {class: "order-fields", hidden: ""},
+      el("h3", {}, fieldsHeading));
+    fetch(`/api/session/${session.ceremony_id}/order-fields`, {headers: authHeaders, credentials: "same-origin"})
+      .then(response => response.ok ? response.json() : [])
+      .then(fields => {
+        if (approvalTerminal || !Array.isArray(fields) || !fields.length) return;
+        const table = el("table", {});
+        for (const field of fields) table.append(el("tr", {}, el("th", {scope: "row"}, field.label || "(no label)"), el("td", {}, field.value)));
+        entered.append(table, ...(fieldsNote ? [el("p", {class: "order-fields-note"}, fieldsNote)] : []));
+        entered.hidden = false;
+      })
+      .catch(() => {});
+    return {entered, preview, missingPreview};
+  };
   if (effect.kind === "checkout" || effect.kind === "site_checkout") {
     const payment = effect.facts;
     const website = el("span");
@@ -1534,7 +1578,7 @@ function renderCardReview(session) {
     if (payment.total_minor === 0 && payment.renewal_minor) {
       document.getElementById("page-lede").textContent = "This charges nothing today. You are giving this merchant your card for the charges below; Bloom cannot cap what it takes later, and cancelling is done with the merchant.";
     }
-    const fmt = minor => money(minor, payment.currency);
+    const fmt = minor => formatMoney(minor, payment.currency);
     const amount = payment.total_minor;
     // A trial charges nothing today, so the figure that matters is the one
     // below it. Saying "$0.00" invites reading this as a free transaction
@@ -1556,28 +1600,11 @@ function renderCardReview(session) {
     } else fact("Recurring charge", "No");
     // The merchant's page as checkout saw it, so items, quantity and delivery
     // details can be checked. Only the total above is bound to the approval.
-    const image = el("img", {alt: "Merchant checkout page"});
-    const preview = el("figure", {class: "order-preview", hidden: ""},
-      el("figcaption", {}, "Merchant's page as Bloom saw it. Check the items, quantity and delivery details."),
-      el("div", {class: "order-preview-frame"}, image));
-    fetch(`/api/session/${session.ceremony_id}/order-preview`, {headers: authHeaders, credentials: "same-origin"})
-      .then(response => response.ok ? response.blob() : null)
-      .then(blob => { if (!approvalTerminal && blob?.type === "image/jpeg") { orderPreviewUrl = URL.createObjectURL(blob); image.src = orderPreviewUrl; preview.hidden = false; } })
-      .catch(() => {});
-    // Every field filled on the merchant's page, read just before this
-    // review, so passenger, contact and card-holder details can be checked.
-    const entered = el("section", {class: "order-fields", hidden: ""},
-      el("h3", {}, "Details entered on the merchant's page"));
-    fetch(`/api/session/${session.ceremony_id}/order-fields`, {headers: authHeaders, credentials: "same-origin"})
-      .then(response => response.ok ? response.json() : [])
-      .then(fields => {
-        if (approvalTerminal || !Array.isArray(fields) || !fields.length) return;
-        const table = el("table", {});
-        for (const field of fields) table.append(el("tr", {}, el("th", {scope: "row"}, field.label || "(no label)"), el("td", {}, field.value)));
-        entered.append(table, el("p", {class: "order-fields-note"}, "Read from the page as it will be submitted. Card number and security code are not shown."));
-        entered.hidden = false;
-      })
-      .catch(() => {});
+    const {entered, preview} = attachOrderPreview({
+      caption: "Merchant's page as Bloom saw it. Check the items, quantity and delivery details.",
+      fieldsHeading: "Details entered on the merchant's page",
+      fieldsNote: "Read from the page as it will be submitted. Card number and security code are not shown.",
+    });
     reviewNode.replaceChildren(facts, entered, preview, el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description), el("p", {}, "Bloom reports the merchant's confirmation; it does not verify your bank charge."));
   } else if (effect.kind === "checkout_bundle") {
     const bundleRecords = manifest.bundle_records || [];
@@ -1598,7 +1625,7 @@ function renderCardReview(session) {
     panelTitle.textContent = "Check your order";
     approve.textContent = "Approve & pay with passkey";
     document.getElementById("page-lede").textContent = `Bloom fills your saved card and the details below on this website. Enter your card security code below and tap Approve. ${visibilityNotice}`;
-    const maxMoney = money(effect.max_total_minor, effect.currency);
+    const maxMoney = formatMoney(effect.max_total_minor, effect.currency);
     const capDisplay = `${maxMoney} (${effect.currency})`;
     const website = el("span");
     const domain = manifest.host;
@@ -1620,37 +1647,12 @@ function renderCardReview(session) {
       fact("Details shared", (effect.record_ids || []).join(", "));
     }
     const intro = el("p", {class: "bundle-intro"}, `For 15 minutes Bloom may make one payment at this shop up to ${capDisplay}, and fill these details there. The cart can still change.`);
-    const image = el("img", {alt: "Merchant checkout page"});
-    const preview = el("figure", {class: "order-preview", hidden: ""},
-      el("figcaption", {}, "Shop's page when this approval was prepared — the cart can still change:"),
-      el("div", {class: "order-preview-frame"}, image));
-    const missingPreview = el("p", {class: "order-preview-missing", hidden: ""},
-      "Bloom could not show the shop's page. Approve only if you trust this order.");
-    fetch(`/api/session/${session.ceremony_id}/order-preview`, {headers: authHeaders, credentials: "same-origin"})
-      .then(response => response.ok ? response.blob() : null)
-      .then(blob => {
-        if (approvalTerminal) return;
-        if (blob?.type === "image/jpeg") {
-          orderPreviewUrl = URL.createObjectURL(blob);
-          image.src = orderPreviewUrl;
-          preview.hidden = false;
-        } else {
-          missingPreview.hidden = false;
-        }
-      })
-      .catch(() => { if (!approvalTerminal) missingPreview.hidden = false; });
-    const entered = el("section", {class: "order-fields", hidden: ""},
-      el("h3", {}, "Details entered on the checkout page"));
-    fetch(`/api/session/${session.ceremony_id}/order-fields`, {headers: authHeaders, credentials: "same-origin"})
-      .then(response => response.ok ? response.json() : [])
-      .then(fields => {
-        if (approvalTerminal || !Array.isArray(fields) || !fields.length) return;
-        const table = el("table", {});
-        for (const field of fields) table.append(el("tr", {}, el("th", {scope: "row"}, field.label || "(no label)"), el("td", {}, field.value)));
-        entered.append(table);
-        entered.hidden = false;
-      })
-      .catch(() => {});
+    const {entered, preview, missingPreview} = attachOrderPreview({
+      caption: "Shop's page when this approval was prepared — the cart can still change:",
+      missingNotice: "Bloom could not show the shop's page. Approve only if you trust this order.",
+      fieldsHeading: "Details entered on the checkout page",
+      fieldsNote: "Read from the page as it will be submitted. Card number and security code are not shown.",
+    });
     reviewNode.replaceChildren(
       intro,
       facts,
@@ -1681,6 +1683,13 @@ function renderCardReview(session) {
   if (handoff) reviewNode.prepend(expiry);
   else reviewNode.append(expiry);
   startExpiry(session, expiry);
+  if (invalidAmount) {
+    approve.disabled = true;
+    if (formError) {
+      formError.textContent = "Invalid checkout amount.";
+      formError.hidden = false;
+    }
+  }
 }
 
 const explorerAnchor = (explorer, value, label) =>
