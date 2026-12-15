@@ -51,6 +51,9 @@ pub(crate) fn derivation_profile_to_signer(
         north::DerivationProfile::Bip44SolanaSlip10Ed25519V1 => {
             south::DerivationProfile::Bip44SolanaSlip10Ed25519V1
         }
+        north::DerivationProfile::Bip84BitcoinSecp256k1V1 => {
+            south::DerivationProfile::Bip84BitcoinSecp256k1V1
+        }
     }
 }
 
@@ -63,6 +66,9 @@ pub(crate) fn derivation_profile_to_machine(
         }
         south::DerivationProfile::Bip44SolanaSlip10Ed25519V1 => {
             north::DerivationProfile::Bip44SolanaSlip10Ed25519V1
+        }
+        south::DerivationProfile::Bip84BitcoinSecp256k1V1 => {
+            north::DerivationProfile::Bip84BitcoinSecp256k1V1
         }
     }
 }

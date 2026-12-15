@@ -342,7 +342,7 @@ async fn released_legacy_policy_migrates_through_the_real_signer_boundary() {
                 .unwrap()
                 .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
                 .unwrap(),
-            3
+            4
         );
         committed.committed
     };
@@ -2055,7 +2055,17 @@ if (label(system) !== "To") throw new Error(label(system));
 const solanaAddress = "GWGW3TzM5dEDV38xK1F8chQJptJ6aywQkwksgfhKztEu";
 const mainnet = describeTransfer({{system_use_claim: {{...claim,
   chain_context: {{chain_family: "solana", genesis_hash: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"}}}}}});
+if (mainnet.networkIdentity !== "Solana mainnet") throw new Error(mainnet.networkIdentity);
 if (addressExplorer(mainnet.chainId, solanaAddress)?.url !== `https://solscan.io/account/${{solanaAddress}}`) throw new Error(mainnet.chainId);
+const devnet = describeTransfer({{system_use_claim: {{...claim,
+  chain_context: {{chain_family: "solana", genesis_hash: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"}}}}}});
+if (devnet.networkIdentity !== "Solana devnet (test network)") throw new Error(devnet.networkIdentity);
+if (addressExplorer(devnet.chainId, solanaAddress)) throw new Error("devnet cluster links to mainnet");
+const unknown = describeTransfer({{system_use_claim: {{...claim,
+  chain_context: {{chain_family: "solana", genesis_hash: "local-validator-genesis"}}}}}});
+if (unknown.networkIdentity !== "Solana (unrecognised network)") throw new Error(unknown.networkIdentity);
+if (addressExplorer(unknown.chainId, solanaAddress)) throw new Error("unknown cluster links to mainnet");
+if (chainLabel("solana") !== "Solana") throw new Error(chainLabel("solana"));
 if (addressExplorer(system.chainId, solanaAddress)) throw new Error("unbound cluster links to mainnet");
 process.stdout.write("ok");
 "#
@@ -4153,6 +4163,9 @@ fn custody_result_to_machine(value: &CustodyResult) -> bloom_broker_api::Custody
                             bloom_signer_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1 => {
                                 bloom_broker_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1
                             }
+                            bloom_signer_api::DerivationProfile::Bip84BitcoinSecp256k1V1 => {
+                                bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1
+                            }
                         },
                         path: path.clone(),
                     },
@@ -4260,6 +4273,9 @@ fn key_to_signer(value: &KeyRef) -> bloom_signer_api::KeyRef {
                         }
                         bloom_broker_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1 => {
                             bloom_signer_api::DerivationProfile::Bip44SolanaSlip10Ed25519V1
+                        }
+                        bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1 => {
+                            bloom_signer_api::DerivationProfile::Bip84BitcoinSecp256k1V1
                         }
                     },
                     path: path.clone(),
@@ -10820,7 +10836,7 @@ fn schema1_release_state_migrates_pending_and_preserves_completed_receipt() {
         migrated_store
             .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
             .unwrap(),
-        3
+        4
     );
     let completed_jcs_after: String = migrated_store
         .query_row(
@@ -12017,7 +12033,7 @@ async fn browser_to_broker_to_signer_registration_keeps_prf_ciphertext_opaque() 
     let summary: serde_json::Value =
         serde_json::from_slice(&summary.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(summary["wallet_id"], "quiet-lilac");
-    assert_eq!(summary["accounts"].as_array().unwrap().len(), 2);
+    assert_eq!(summary["accounts"].as_array().unwrap().len(), 3);
     assert!(
         summary["accounts"]
             .as_array()
