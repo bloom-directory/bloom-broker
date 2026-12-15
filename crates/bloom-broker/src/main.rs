@@ -492,11 +492,13 @@ async fn run_with_paths(
     let session_acl = session_entry.into_acl()?;
     let machine_uid = manifest.machine.effective_uid;
     let machine_acl = manifest.machine.into_acl()?;
+    let revoke_client_uid = manifest.revoke_client.effective_uid;
     let service_uids = [
         ("broker", broker_effective_uid),
         ("machine", machine_uid),
         ("signer", signer_uid),
         ("session", session_uid),
+        ("revoke_client", revoke_client_uid),
     ];
     let revoke_client_acl = manifest.revoke_client.into_acl()?;
     if machine_acl.service_id.as_str() != "bloom-machine"
@@ -834,11 +836,7 @@ async fn run_with_paths(
                 }))
             }
             (None, None) => None,
-            _ => {
-                return Err(
-                    "checkout_socket_path and checkout_uid must be configured together".into(),
-                );
-            }
+            _ => return Err(CheckoutConfigError::Unpaired.into()),
         };
         let mut service = BrokerRpcService::new(
             authority,
@@ -2312,15 +2310,20 @@ fn checkout_intake(
         }
         _ => return Err(CheckoutConfigError::Unpaired),
     };
+    let (path, uid) = match (path, uid) {
+        (None, None) => return Ok((None, None)),
+        (Some(path), Some(uid)) => (path, uid),
+        _ => return Err(CheckoutConfigError::Unpaired),
+    };
     match uid {
-        Some(0) => Err(CheckoutConfigError::UidZero),
-        Some(uid) if !developer => {
+        0 => Err(CheckoutConfigError::UidZero),
+        uid if !developer => {
             if let Some((service, _)) = service_uids.iter().find(|(_, s_uid)| *s_uid == uid) {
                 return Err(CheckoutConfigError::UidEqualsService { service, uid });
             }
-            Ok((path, Some(uid)))
+            Ok((Some(path), Some(uid)))
         }
-        _ => Ok((path, uid)),
+        uid => Ok((Some(path), Some(uid))),
     }
 }
 
@@ -2505,10 +2508,19 @@ mod startup_failure_tests {
             ("machine", 1002),
             ("signer", 1003),
             ("session", 1004),
+            ("revoke_client", 1005),
         ];
         assert_eq!(
             checkout_intake((None, None), (None, None), &services, false),
             Ok((None, None))
+        );
+        assert_eq!(
+            checkout_intake((socket(), None), (None, None), &services, false),
+            Err(CheckoutConfigError::Unpaired)
+        );
+        assert_eq!(
+            checkout_intake((None, Some(1001)), (None, None), &services, false),
+            Err(CheckoutConfigError::Unpaired)
         );
         assert_eq!(
             checkout_intake((None, None), env("1001"), &services, false),
