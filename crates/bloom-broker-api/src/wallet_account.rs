@@ -123,7 +123,9 @@ const CAIP2_MAX_BYTES: usize = 64;
 const CAIP10_MAX_BYTES: usize = 128;
 const ADDRESS_MAX_BYTES: usize = 128;
 const CHAIN_PROJECTION_MAX_COUNT: usize = 16;
-const ACCOUNT_MAX_COUNT: usize = 384;
+// Must not exceed `bloom-rpc-wire`'s JSON list length limit (256), or a valid
+// `WalletAccountsPublic` response fails wire frame decoding.
+const ACCOUNT_MAX_COUNT: usize = bloom_rpc_wire::JSON_MAX_LIST_LENGTH;
 
 /// One chain projection of a derived account. `caip2` names the chain (for
 /// example `eip155:1` or `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`), `caip10`

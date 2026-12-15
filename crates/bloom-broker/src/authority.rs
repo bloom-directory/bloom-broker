@@ -1706,14 +1706,7 @@ impl BrokerAuthority {
             .map_err(|error| denied("APPROVAL_INVALID", error.to_string()))?;
         self.validate_scoped_key_terms(terms)?;
         self.ensure_key_not_stopped(terms)?;
-        let is_bitcoin_key = matches!(
-            terms.key_ref.derivation,
-            Some(bloom_broker_api::DerivationRef::Bip39Multicurve {
-                profile: bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1,
-                ..
-            })
-        );
-        if is_bitcoin_key
+        if is_bitcoin_key(&terms.key_ref)
             && (!matches!(&terms.selector, ApprovalSelector::Exact { .. })
                 || approved_claim_digest.is_none()
                 || !matches!(&terms.subject, ApprovalSubject::System { .. }))
@@ -2611,14 +2604,7 @@ impl BrokerAuthority {
                 "current provenance differs from the frozen approval record",
             ));
         }
-        let is_bitcoin_key = matches!(
-            terms.key_ref.derivation,
-            Some(bloom_broker_api::DerivationRef::Bip39Multicurve {
-                profile: bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1,
-                ..
-            })
-        );
-        if is_bitcoin_key
+        if is_bitcoin_key(&terms.key_ref)
             && (!matches!(&terms.selector, ApprovalSelector::Exact { .. })
                 || input.request.system_use_claim.is_none()
                 || input.request.petal_use_claim.is_some())
@@ -3003,7 +2989,7 @@ impl BrokerAuthority {
             }
             "bitcoin" => {
                 if payloads.is_empty()
-                    || payloads.len() > 32
+                    || payloads.len() > bloom_bitcoin_verify::MAX_INPUTS
                     || payload_digests.len() != payloads.len()
                     || claim.crypto_suite != CryptoSuite::Secp256k1Sha256Recoverable
                     || claim.chain_context.genesis_hash
@@ -3011,7 +2997,10 @@ impl BrokerAuthority {
                 {
                     return Err(denied(
                         "SYSTEM_CLAIM_MISMATCH",
-                        "Bitcoin system claim requires 1..=32 payloads, Secp256k1Sha256Recoverable, and Bitcoin mainnet genesis hash",
+                        format!(
+                            "Bitcoin system claim requires 1..={} payloads, Secp256k1Sha256Recoverable, and Bitcoin mainnet genesis hash",
+                            bloom_bitcoin_verify::MAX_INPUTS
+                        ),
                     ));
                 }
             }
@@ -3908,6 +3897,16 @@ fn enforce_authority_state_floor(connection: &Connection) -> Result<(), Authorit
         }
     }
     Ok(())
+}
+
+pub(crate) fn is_bitcoin_key(key_ref: &bloom_broker_api::KeyRef) -> bool {
+    matches!(
+        key_ref.derivation,
+        Some(bloom_broker_api::DerivationRef::Bip39Multicurve {
+            profile: bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1,
+            ..
+        })
+    )
 }
 
 fn ensure_policy_signing_enabled(policy: &CanonicalWalletPolicy) -> Result<(), AuthorityError> {

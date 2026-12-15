@@ -834,3 +834,25 @@ fn rejects_non_canonical_transaction_and_prev_tx_encodings() {
         "unexpected error for non-canonical prev_tx: {err:?}"
     );
 }
+
+#[test]
+fn rejects_evidence_exceeding_wire_limit() {
+    let dest = other_address();
+    let oversized = vec![b' '; bloom_bitcoin_verify::MAX_EVIDENCE_BYTES + 1];
+    let err = verify_native_transfer(
+        &oversized,
+        test_pubkey(),
+        &dest,
+        120_000,
+        2_000,
+        &[[0u8; 32]],
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        VerifyError::EvidenceTooLarge {
+            bytes: bloom_bitcoin_verify::MAX_EVIDENCE_BYTES + 1
+        }
+    );
+}

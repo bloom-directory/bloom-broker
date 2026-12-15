@@ -1933,13 +1933,7 @@ impl BrokerRpcService {
         terms: &bloom_broker_api::SealedApprovalTerms,
     ) -> Result<Option<Vec<u8>>, ProtocolError> {
         let needs_lookup = terms.key_ref.key_spec == bloom_broker_api::KeySpec::Ed25519
-            || matches!(
-                terms.key_ref.derivation,
-                Some(bloom_broker_api::DerivationRef::Bip39Multicurve {
-                    profile: bloom_broker_api::DerivationProfile::Bip84BitcoinSecp256k1V1,
-                    ..
-                })
-            );
+            || crate::authority::is_bitcoin_key(&terms.key_ref);
         if !needs_lookup {
             return Ok(None);
         }

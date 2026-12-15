@@ -14,6 +14,6 @@ pub mod verifier;
 
 pub use evidence::BitcoinTransferEvidence;
 pub use verifier::{
-    BITCOIN_MAINNET_GENESIS_HASH, MAX_FEE_RATE_SAT_VB, MAX_FEE_SATS, MAX_INPUTS,
-    MIN_FEE_RATE_SAT_VB, VerifiedBitcoinTransfer, VerifyError, verify_native_transfer,
+    BITCOIN_MAINNET_GENESIS_HASH, MAX_EVIDENCE_BYTES, MAX_FEE_RATE_SAT_VB, MAX_FEE_SATS,
+    MAX_INPUTS, MIN_FEE_RATE_SAT_VB, VerifiedBitcoinTransfer, VerifyError, verify_native_transfer,
 };

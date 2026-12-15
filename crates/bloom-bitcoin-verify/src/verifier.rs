@@ -21,6 +21,12 @@ pub const BITCOIN_MAINNET_GENESIS_HASH: &str =
 /// Maximum inputs per Bitcoin transaction, matching local Signer's
 /// `maximum_batch_size` (32) and Broker's `BATCH_CHILD_MAX_COUNT` (32).
 pub const MAX_INPUTS: usize = 32;
+/// Maximum serialized JSON evidence size in bytes (192 KiB).
+///
+/// `claim_assurance_evidence` is sent as a single base64url JSON string on the
+/// Machine–Broker wire, where `bloom-rpc-wire` enforces a 256 KiB JSON string
+/// limit (`262,144 * 3 / 4 = 196,608` raw bytes).
+pub const MAX_EVIDENCE_BYTES: usize = 196_608;
 /// Minimum relayable fee rate enforced by the verifier (sat/vB).
 pub const MIN_FEE_RATE_SAT_VB: u64 = 1;
 /// Maximum fee rate enforced by the verifier (sat/vB).
@@ -48,6 +54,8 @@ pub struct VerifiedBitcoinTransfer {
 
 #[derive(Debug, Error, Eq, PartialEq)]
 pub enum VerifyError {
+    #[error("evidence payload ({bytes} bytes) exceeds maximum size of {MAX_EVIDENCE_BYTES} bytes")]
+    EvidenceTooLarge { bytes: usize },
     #[error("payload digest does not match evidence bytes")]
     PayloadDigestMismatch,
     #[error("malformed evidence JSON: {0}")]
@@ -120,6 +128,11 @@ pub fn verify_native_transfer(
     expected_ordered_hashes: &[[u8; 32]],
     expected_payload_digest: Option<[u8; 32]>,
 ) -> Result<VerifiedBitcoinTransfer, VerifyError> {
+    if evidence_bytes.len() > MAX_EVIDENCE_BYTES {
+        return Err(VerifyError::EvidenceTooLarge {
+            bytes: evidence_bytes.len(),
+        });
+    }
     let payload_digest: [u8; 32] = Sha256::digest(evidence_bytes).into();
     if let Some(expected) = expected_payload_digest
         && payload_digest != expected
