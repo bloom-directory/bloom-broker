@@ -159,6 +159,7 @@ body{margin:0;font:var(--ceremony-text-size)/1.55 var(--ceremony-font);-webkit-f
 /* Sentence-case labels; no column of letter-spaced uppercase. */
 .facts{display:grid;grid-template-columns:var(--ceremony-label-width) minmax(0,1fr);gap:var(--ceremony-space-1) var(--ceremony-space-2);margin:0}
 .facts:empty{display:none}
+.login-origin{font-size:1.5rem;overflow-wrap:anywhere;margin:var(--ceremony-space-2) 0}
 .ceremony-evidence{min-width:0;overflow-wrap:anywhere}
 .facts dt{color:var(--ceremony-muted)}
 .facts dd{margin:0;overflow-wrap:anywhere;white-space:pre-line}
@@ -449,3 +450,7 @@ label.cross-confirm:has(input:checked){border-color:var(--ceremony-accent);backg
   .cross-link{flex-direction:column}
 }
 .panel-title[tabindex="-1"]:focus{outline:none}
+
+/* Day, month, year: one row, in that order. */
+.date-parts{display:grid;grid-template-columns:5em minmax(0,1fr) 6em;gap:8px;margin:8px 0}
+.date-parts>span{grid-column:1 / -1}
