@@ -8,6 +8,7 @@
 //! Solana's own construction code cannot redefine what is being signed.
 
 use bloom_broker_api::{
+    BITCOIN_SYSTEM_TRANSFER_VERIFIER_DIGEST_BYTES, BITCOIN_SYSTEM_TRANSFER_VERIFIER_ID,
     ClaimAssuranceLevel, CryptoSuite, DeclaredFee, Digest32, PetalUseClaim,
     SOLANA_SYSTEM_TRANSFER_VERIFIER_DIGEST_BYTES, SOLANA_SYSTEM_TRANSFER_VERIFIER_ID,
     SystemUseClaim, Token,
@@ -68,7 +69,7 @@ impl AssuranceVerifier for SolanaSystemTransferVerifier {
         &self,
         claim: &SystemUseClaim,
         evidence: Option<&[u8]>,
-        expected_signer: Option<&[u8; 32]>,
+        expected_signer: Option<&[u8]>,
     ) -> Result<(), String> {
         let message = evidence.ok_or("solana transfer requires message evidence")?;
         if claim.component_id.as_str() != "bloom-machine"
@@ -110,11 +111,13 @@ impl AssuranceVerifier for SolanaSystemTransferVerifier {
         // quota against it, and journaled a `ProofVerified` transfer. This
         // verifier advertises `declared_debits` as proven, so the debited
         // account has to be established here or that claim is not true.
-        let expected_signer = expected_signer
-            .ok_or("native Solana verification requires the approved account's public key")?;
+        let expected_signer: [u8; 32] = expected_signer
+            .ok_or("native Solana verification requires the approved account's public key")?
+            .try_into()
+            .map_err(|_| "native Solana verification requires a 32-byte Ed25519 public key")?;
         let verified = bloom_solana_verify::verify_native_transfer(
             message,
-            Pubkey::from_bytes(*expected_signer),
+            Pubkey::from_bytes(expected_signer),
             destination_key,
             lamports,
             Some(claim.payload_digest.to_bytes()),
@@ -142,9 +145,113 @@ impl AssuranceVerifier for SolanaSystemTransferVerifier {
         // Belt and braces: `verify_native_transfer` already rejects a payer
         // mismatch, so this asserts the verified identity we carry forward is
         // the one that was checked rather than re-deriving trust from it.
-        if verified.fee_payer != Pubkey::from_bytes(*expected_signer).to_string() {
+        if verified.fee_payer != Pubkey::from_bytes(expected_signer).to_string() {
             return Err("verified fee payer differs from the approved account".to_owned());
         }
+        Ok(())
+    }
+}
+
+/// The `bitcoin-system-transfer-v1` semantic verifier.
+pub struct BitcoinSystemTransferVerifier;
+
+impl BitcoinSystemTransferVerifier {
+    pub fn compiled() -> std::sync::Arc<dyn AssuranceVerifier> {
+        std::sync::Arc::new(Self)
+    }
+}
+
+impl AssuranceVerifier for BitcoinSystemTransferVerifier {
+    fn capability(&self) -> VerifierCapability {
+        VerifierCapability {
+            verifier_id: Token::new(BITCOIN_SYSTEM_TRANSFER_VERIFIER_ID).expect("valid token"),
+            artifact_digest: Digest32::from_bytes(BITCOIN_SYSTEM_TRANSFER_VERIFIER_DIGEST_BYTES),
+            assurance: ClaimAssuranceLevel::ProofVerified,
+            established_fields: vec![
+                Token::new("declared_destinations").expect("valid token"),
+                Token::new("declared_debits").expect("valid token"),
+                Token::new("payload_digest").expect("valid token"),
+                Token::new("ordered_hashes").expect("valid token"),
+                Token::new("declared_fee").expect("valid token"),
+            ],
+        }
+    }
+
+    fn verify(&self, _claim: &PetalUseClaim, _evidence: Option<&[u8]>) -> Result<(), String> {
+        Err("bitcoin-system-transfer-v1 verifies native system claims, not Petal claims".to_owned())
+    }
+
+    fn verify_system(
+        &self,
+        claim: &SystemUseClaim,
+        evidence: Option<&[u8]>,
+        expected_signer: Option<&[u8]>,
+    ) -> Result<(), String> {
+        let evidence = evidence.ok_or("bitcoin transfer requires transaction evidence")?;
+        if claim.component_id.as_str() != "bloom-machine"
+            || claim.action_class.as_str() != "bitcoin.transfer.confirm"
+            || claim.operation_class.as_str() != "bitcoin.native-transfer"
+            || claim.crypto_suite != CryptoSuite::Secp256k1Sha256Recoverable
+            || claim.chain_context.chain_family.as_str() != "bitcoin"
+        {
+            return Err("system claim identity, class, suite, or chain is invalid".to_owned());
+        }
+        let [destination] = claim.declared_destinations.as_slice() else {
+            return Err("expected exactly one declared destination".to_owned());
+        };
+        let [debit] = claim.declared_debits.as_slice() else {
+            return Err("expected exactly one declared debit".to_owned());
+        };
+        if destination.chain.as_str() != "bitcoin"
+            || debit.asset.chain.as_str() != "bitcoin"
+            || debit.asset.asset != "native"
+        {
+            return Err(
+                "native Bitcoin transfer requires bitcoin destination and bitcoin:native debit labels"
+                    .to_owned(),
+            );
+        }
+        let DeclaredFee::Fee {
+            chain: fee_chain,
+            asset: fee_asset,
+            amount: fee_amount,
+        } = &claim.declared_fee
+        else {
+            return Err("native Bitcoin transfer requires an explicit declared fee".to_owned());
+        };
+        if fee_chain.as_str() != "bitcoin" || fee_asset != "native" {
+            return Err("native Bitcoin transfer fee must be bitcoin:native".to_owned());
+        }
+        let amount_sats: u64 = debit
+            .amount
+            .as_str()
+            .parse()
+            .map_err(|_| "declared satoshis do not fit u64".to_owned())?;
+        let fee_sats: u64 = fee_amount
+            .as_str()
+            .parse()
+            .map_err(|_| "declared fee satoshis do not fit u64".to_owned())?;
+        let expected_signer: [u8; 33] = expected_signer
+            .ok_or("native Bitcoin verification requires the approved account's public key")?
+            .try_into()
+            .map_err(|_| {
+                "native Bitcoin verification requires a 33-byte compressed secp256k1 public key"
+            })?;
+        let ordered_hashes: Vec<[u8; 32]> = claim
+            .ordered_hashes
+            .iter()
+            .map(Digest32::to_bytes)
+            .collect();
+        bloom_bitcoin_verify::verify_native_transfer(
+            evidence,
+            expected_signer,
+            &destination.destination,
+            amount_sats,
+            fee_sats,
+            &ordered_hashes,
+            Some(claim.payload_digest.to_bytes()),
+        )
+        .map_err(|reason| reason.to_string())?;
         Ok(())
     }
 }

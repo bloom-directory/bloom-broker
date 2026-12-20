@@ -204,9 +204,11 @@ const OUTPUT_ACK_TTL_MS: u64 = 15 * 60 * 1_000;
 const REMOTE_PRECOMMIT_SESSION_MS: u64 = 5 * 60 * 1_000;
 const REMOTE_COOKIE_MAX_MS: u64 = 25 * 60 * 1_000;
 const CROSS_SURFACE_DEADLINE_MS: u64 = 10 * 60 * 1_000;
-// Version 3 stores compiled-reader manifests and legacy-policy removal diffs.
-// Released readers must refuse the store before interpreting those sessions.
-const CEREMONY_STORAGE_VERSION: i64 = 3;
+// Version 4 adds Bitcoin BIP-84 accounts and native Bitcoin transfer
+// verification on top of version 3's compiled-reader manifests and
+// legacy-policy removal diffs. Released readers must refuse the store before
+// interpreting those sessions.
+const CEREMONY_STORAGE_VERSION: i64 = 4;
 
 /// Compiled default bound on simultaneously live ceremony sessions. This is
 /// the independent limit on concurrent resource usage; the rolling creation
@@ -5549,6 +5551,7 @@ pub(crate) fn native_asset_metadata(chain: &str, asset: &str) -> Option<(u8, &'s
     match (chain, asset) {
         ("hyperliquid", "usdc") => Some((6, "USDC")),
         ("solana", "native") | ("solana-mainnet", "native") => Some((9, "SOL")),
+        ("bitcoin", "native") => Some((8, "BTC")),
         ("ethereum", "native")
         | ("optimism", "native")
         | ("base", "native")
@@ -5958,8 +5961,8 @@ fn open_audited_ceremony_store(
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 minimum_state_version INTEGER NOT NULL
             );
-            INSERT INTO store_compatibility(id, minimum_state_version) VALUES (1, 3)
-            ON CONFLICT(id) DO UPDATE SET minimum_state_version = MAX(minimum_state_version, 3);",
+            INSERT INTO store_compatibility(id, minimum_state_version) VALUES (1, 4)
+            ON CONFLICT(id) DO UPDATE SET minimum_state_version = MAX(minimum_state_version, 4);",
             )
             .map_err(storage)?;
         transaction
@@ -6508,7 +6511,7 @@ mod remote_storage_tests {
         guard_ceremony_storage_version(&connection).unwrap();
         connection.pragma_update(None, "user_version", 1).unwrap();
         guard_ceremony_storage_version(&connection).unwrap();
-        connection.pragma_update(None, "user_version", 4).unwrap();
+        connection.pragma_update(None, "user_version", 5).unwrap();
         assert!(guard_ceremony_storage_version(&connection).is_err());
     }
 }
