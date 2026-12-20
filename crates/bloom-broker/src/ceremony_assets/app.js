@@ -2114,8 +2114,16 @@ function renderReview(session) {
 }
 
 function markDone(title) {
+  clearInterval(expiryTimer);
+  expiryTimer = null;
   panelKicker.textContent = "Done";
   panelTitle.textContent = title;
+  const deadline = document.getElementById("review-deadline");
+  if (deadline) deadline.textContent = "";
+  const actionExpiry = document.getElementById("action-expiry");
+  if (actionExpiry) actionExpiry.textContent = "";
+  const actions = document.getElementById("ceremony-actions");
+  if (actions) actions.hidden = true;
   const pageTitle = document.getElementById("page-title");
   const pageLede = document.getElementById("page-lede");
   if (pageTitle) pageTitle.textContent = "All done.";
@@ -2308,7 +2316,6 @@ function renderDone(session, result) {
   }
   markDone(`${meta.title || "Ceremony"} — done`);
   reviewNode.replaceChildren(
-    el("h3", {class: "result-title ok"}, `${meta.title || "Ceremony"} — done`),
     el("p", {class: "summary"}, "Your passkey approved exactly the operation shown. You can close this tab."),
     receipt ? el("dl", {class: "facts"}, el("dt", {}, "Receipt"), el("dd", {}, el("code", {}, receipt))) : null
   );
@@ -2524,8 +2531,8 @@ function reportApprovalFailure(error) {
       ? "The passkey prompt was cancelled or timed out. Nothing was sent. Try again."
       : "Passkey verification failed. Please try again.";
   reportCeremonyError(error, message);
-  formError.textContent = message;
-  formError.hidden = false;
+  formError.textContent = "";
+  formError.hidden = true;
   approve.disabled = false;
 }
 

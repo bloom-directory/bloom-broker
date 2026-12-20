@@ -3571,9 +3571,20 @@ reportApprovalFailure(failure);
 if (statusNode.textContent !== "Passkey verification failed. Please try again.") {{
   throw new Error(`failure was not displayed: ${{statusNode.textContent}}`);
 }}
+if (!formError.hidden || formError.textContent) {{
+  throw new Error(`failure duplicated into formError: ${{formError.textContent}}`);
+}}
 if (approve.disabled) throw new Error("approval retry was not enabled");
-if (logged.length !== 1 || logged[0][0] !== "Bloom ceremony failed" ||
-    logged[0][1] !== failure) {{
+const prfFailure = new Error("This passkey did not return required PRF output");
+reportApprovalFailure(prfFailure);
+if (!statusNode.textContent.includes("PRF extension")) {{
+  throw new Error(`PRF failure was not displayed: ${{statusNode.textContent}}`);
+}}
+if (!formError.hidden || formError.textContent) {{
+  throw new Error(`PRF failure duplicated into formError: ${{formError.textContent}}`);
+}}
+if (logged.length !== 2 || logged[0][0] !== "Bloom ceremony failed" ||
+    logged[0][1] !== failure || logged[1][1] !== prfFailure) {{
   throw new Error("full ceremony failure was not logged");
 }}
 const cancellationFailure = new Error("internal cancellation detail");
@@ -3581,8 +3592,34 @@ reportCeremonyError(cancellationFailure, "Cancellation failed. Please try again.
 if (statusNode.textContent !== "Cancellation failed. Please try again.") {{
   throw new Error("safe cancellation failure was not displayed");
 }}
-if (logged.length !== 2 || logged[1][1] !== cancellationFailure) {{
+if (logged.length !== 3 || logged[2][1] !== cancellationFailure) {{
   throw new Error("full cancellation failure was not logged");
+}}
+// Verify renderDone clears deadline/actions and does not duplicate the title.
+const reviewChildren = [];
+reviewNode.replaceChildren = (...nodes) => {{ reviewChildren.length = 0; reviewChildren.push(...nodes); }};
+globalThis.document.createTextNode = text => ({{text}});
+globalThis.document.createElement = tag => ({{
+  tag,
+  attrs: {{}},
+  children: [],
+  setAttribute(k, v) {{ this.attrs[k] = v; }},
+  append(...kids) {{ this.children.push(...kids); }},
+}});
+document.getElementById("review-deadline").textContent = "Approve by: soon";
+document.getElementById("action-expiry").textContent = "Time left: 4m";
+document.getElementById("ceremony-actions").hidden = false;
+renderDone({{ceremony_kind: "policy_update"}}, {{receipt_digest: "abcd"}});
+if (panelTitle.textContent !== "Change wallet rules — done") {{
+  throw new Error(`unexpected done title: ${{panelTitle.textContent}}`);
+}}
+if (document.getElementById("review-deadline").textContent !== "" ||
+    document.getElementById("action-expiry").textContent !== "" ||
+    document.getElementById("ceremony-actions").hidden !== true) {{
+  throw new Error("renderDone left deadline or actions visible");
+}}
+if (reviewChildren.some(n => n && n.tag === "h3")) {{
+  throw new Error("renderDone duplicated the done title as h3");
 }}
 process.stdout.write("browser-error-feedback-ok");
 "#
