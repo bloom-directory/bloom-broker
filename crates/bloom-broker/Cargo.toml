@@ -9,6 +9,7 @@ license.workspace = true
 triad-dev-harness = ["bloom-triad-local-transport/triad-dev-harness"]
 
 [dependencies]
+ureq.workspace = true
 axum.workspace = true
 axum-server.workspace = true
 alloy = { version = "2.0.5", default-features = false, features = ["std", "consensus", "rlp"] }
@@ -60,7 +61,7 @@ bloom-relay-admin-client.workspace = true
 # The socket-activation regression hands a real descriptor to a child process
 # between fork and exec, which needs dup2/fcntl directly.
 libc = "0.2"
-bloom-signer = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce" }
+bloom-signer = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "9f900ddbc73685e54929d1de876015970d88772f" }
 bloom-signer-vectors.workspace = true
 futures = "0.3"
 http-body-util = "0.1"

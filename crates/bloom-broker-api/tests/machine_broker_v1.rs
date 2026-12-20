@@ -56,6 +56,7 @@ fn approval_terms() -> SealedApprovalTerms {
         not_before_ms: DecimalU64::new(10),
         expires_at_ms: DecimalU64::new(20),
         renewal_of: None,
+        session_budget: None,
     }
 }
 
@@ -205,6 +206,7 @@ fn signing_result() -> SigningResult {
 
 fn machine_sign() -> MachineSignRequest {
     MachineSignRequest {
+        session_use: None,
         operation_id: operation(30),
         operation_digest: digest(31),
         approval_id: digest(35),
@@ -267,7 +269,12 @@ fn machine_requests() -> Vec<MachineBrokerRequest> {
         operation_id: operation(30),
     };
     vec![
-        MachineBrokerRequest::SystemHello(hello()),
+        MachineBrokerRequest::SessionStop(SessionStopRequest {
+            budget_id: digest(76),
+            operation_id: operation(77),
+            reason: "owner stopped".into(),
+        }),
+        MachineBrokerRequest::SystemHello(historical_hello()),
         MachineBrokerRequest::CardList(Empty {}),
         MachineBrokerRequest::TravelerList(Empty {}),
         MachineBrokerRequest::TravelerSave(TravelerSaveRequest {
@@ -502,9 +509,14 @@ fn machine_responses() -> Vec<MachineBrokerResponse> {
         signer_contribution_digest: digest(55),
     };
     vec![
-        MachineBrokerResponse::SystemHello(hello()),
+        MachineBrokerResponse::SessionStop(SessionStopResponse {
+            budget_id: digest(76),
+            revoked: vec![],
+            pending: vec![],
+        }),
+        MachineBrokerResponse::SystemHello(historical_hello()),
         MachineBrokerResponse::BrokerReadiness(readiness()),
-        MachineBrokerResponse::BrokerCapabilities(capabilities()),
+        MachineBrokerResponse::BrokerCapabilities(historical_capabilities()),
         MachineBrokerResponse::CeremonySurfaceStatus(CeremonyExposureStatus {
             desired_mode: CeremonyExposureMode::LocalhostOnly,
             desired_revision: DecimalU64::new(1),
@@ -534,6 +546,7 @@ fn machine_responses() -> Vec<MachineBrokerResponse> {
             committed_signatures: DecimalU64::new(0),
             reserved_signatures: DecimalU64::new(0),
             quarantined_signatures: DecimalU64::new(0),
+            session_budget_state: None,
         }),
         MachineBrokerResponse::SealedApprovalRevoke(approval_status()),
         MachineBrokerResponse::SealedApprovalRevokeForKey(vec![approval_status()]),
@@ -644,19 +657,21 @@ where
 
 #[test]
 fn every_machine_broker_variant_matches_frozen_v1_frames() {
-    // The unreleased 1.8 fixture combines the remote-ceremony methods and
+    // The generic session release's 1.10 fixture includes token allowances and scope stop.
+    // Existing optional session fields are omitted from these baseline frames.
+    // The signing fixture combines the remote-ceremony methods and
     // surface selection with native and Safe review fields, cards and private
     // travelers. Empty review vectors remain omitted from pre-existing frames.
-    assert_eq!(MachineBrokerMethod::ALL.len(), 53);
+    assert_eq!(MachineBrokerMethod::ALL.len(), 54);
     assert_wire_digest(
         "machine requests",
         machine_requests(),
-        "4b5a2875560d09b08c808e2a401748df8e5aaf9fbbc4e09f51bbe4768df8326f",
+        "b94da5ff3c899179f27e7f2c316c8140382e283cb8d8ab1b5dc5b3d76a9c09a0",
     );
     assert_wire_digest(
         "machine responses",
         machine_responses(),
-        "04ae64aff58bdc186cc97c92ed82de8414cec4ce06c46a4e6905d305024bd6ba",
+        "3797ee68ca1332e0c8d21b0b7e4de92c42958d65508ea63d5a1cfe5069fca028",
     );
 }
 
@@ -717,4 +732,18 @@ fn capabilities_advertise_only_the_broker_owned_api_range() {
     assert_eq!(advertised.protocol_minor_max, BROKER_API_RANGE.minor_max);
     assert_eq!(advertised.protocol_major, BROKER_API_CURRENT.major);
     assert_eq!(advertised.protocol_minor_max, BROKER_API_CURRENT.minor);
+}
+
+// Freeze the historical vectors separately from current strict negotiation.
+// Optional session fields must remain omitted to preserve old signed bytes.
+fn historical_hello() -> HelloChallenge {
+    let mut hello = hello();
+    hello.protocol.minor = 7;
+    hello
+}
+fn historical_capabilities() -> ServiceCapabilities {
+    let mut capabilities = capabilities();
+    capabilities.protocol_minor_min = 7;
+    capabilities.protocol_minor_max = 7;
+    capabilities
 }
