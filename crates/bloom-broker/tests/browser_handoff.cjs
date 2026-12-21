@@ -172,20 +172,9 @@ renderCardReview({...session, expires_at_ms: now + 120000,
   assert.equal(made, 1);
   assert(nodes.review.children[1].hidden !== false);
 
-  // CVC length follows the saved card's brand; unknown brands allow 3 or 4.
+  // Checkout requires no CVC input; CVC is validated when adding a card.
   document.getElementById("card-cvc").focus = () => {};
-  const cvc = (brand, value) => {
-    nodes["card-cvc"].value = value;
-    const manifest = {...checkout.review_manifest, card: brand && {brand}};
-    try { return cardFieldsInput({...checkout, review_manifest: manifest}).cvc; } catch { return null; }
-  };
-  assert.equal(cvc("Amex", "123"), null);
-  assert.equal(cvc("Amex", "1234"), "1234");
-  assert.equal(cvc("Visa", "1234"), null);
-  assert.equal(cvc("Visa", "123"), "123");
-  assert.equal(cvc("Card", "1234"), "1234");
-  assert.equal(cvc(null, "123"), "123");
-  // Blur checks already know the brand once the review renders.
+  assert.deepEqual(cardFieldsInput(checkout), {});
   savedCardBrand = null;
   renderCardReview({...checkout, review_manifest: {...checkout.review_manifest, card: {brand: "Amex", last4: "0005", label: "Test"}}});
   assert(CARD_CHECKS["card-cvc"]("123").error);

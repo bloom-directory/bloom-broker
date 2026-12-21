@@ -1042,9 +1042,9 @@ async fn card_checkout_private_delivery_replays_and_manual_has_no_release() {
             facts: CheckoutFacts {
                 origin: "https://merchant.example".into(),
                 payment_frame_origins: vec!["https://js.stripe.com".into()],
-                total_minor: 399,
-                currency: "USD".into(),
-                installments: 1,
+                total_minor: Some(399),
+                currency: Some("USD".into()),
+                installments: Some(1),
                 recurring: false,
                 renewal_minor: None,
                 renewal_period: None,
@@ -1055,6 +1055,7 @@ async fn card_checkout_private_delivery_replays_and_manual_has_no_release() {
             challenge_url: challenge.into(),
             order_preview: Some(Base64UrlBytes::from_bytes(b"<svg/>")),
             order_fields: vec![],
+            recent_attempt_warning: None,
         },
     )
     .await;
@@ -1070,9 +1071,9 @@ async fn card_checkout_private_delivery_replays_and_manual_has_no_release() {
             facts: CheckoutFacts {
                 origin: "https://merchant.example".into(),
                 payment_frame_origins: vec!["https://js.stripe.com".into()],
-                total_minor: 399,
-                currency: "USD".into(),
-                installments: 1,
+                total_minor: Some(399),
+                currency: Some("USD".into()),
+                installments: Some(1),
                 recurring: false,
                 renewal_minor: None,
                 renewal_period: None,
@@ -1086,6 +1087,7 @@ async fn card_checkout_private_delivery_replays_and_manual_has_no_release() {
                 label: "Nombres *".into(),
                 value: "Synthetic Traveler".into(),
             }],
+            recent_attempt_warning: None,
         },
     )
     .await
@@ -1345,9 +1347,9 @@ async fn card_result_never_reports_success_before_its_private_output() {
             facts: CheckoutFacts {
                 origin: "https://merchant.example".into(),
                 payment_frame_origins: vec!["https://js.stripe.com".into()],
-                total_minor: 399,
-                currency: "USD".into(),
-                installments: 1,
+                total_minor: Some(399),
+                currency: Some("USD".into()),
+                installments: Some(1),
                 recurring: false,
                 renewal_minor: None,
                 renewal_period: None,
@@ -1358,6 +1360,7 @@ async fn card_result_never_reports_success_before_its_private_output() {
             challenge_url: "http://localhost:28740/private?token=test-capability".into(),
             order_preview: None,
             order_fields: Vec::new(),
+            recent_attempt_warning: None,
         },
     )
     .await
@@ -1498,9 +1501,9 @@ async fn card_takeover_and_site_checkout_release_no_card() {
             facts: CheckoutFacts {
                 origin: "https://merchant.example".into(),
                 payment_frame_origins: vec![],
-                total_minor: 4990,
-                currency: "CHF".into(),
-                installments: 1,
+                total_minor: Some(4990),
+                currency: Some("CHF".into()),
+                installments: Some(1),
                 recurring: false,
                 renewal_minor: None,
                 renewal_period: None,
@@ -1510,6 +1513,7 @@ async fn card_takeover_and_site_checkout_release_no_card() {
             challenge_url: challenge.into(),
             order_preview: None,
             order_fields: vec![],
+            recent_attempt_warning: None,
         },
     ];
     for (count, (id, request)) in (2..).zip(["b4", "b5"].into_iter().zip(requests)) {
