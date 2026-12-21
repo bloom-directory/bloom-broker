@@ -64,8 +64,10 @@ const MAX_ORDER_FIELDS: usize = 60;
 /// JavaScript `Number.MAX_SAFE_INTEGER`, matching `CheckoutFacts::validate`.
 const MAX_SAFE_MINOR_UNITS: u64 = 9_007_199_254_740_991;
 
-fn checked_bundle_cap(max_total_minor: u64) -> Result<u64, ProtocolError> {
-    if max_total_minor == 0 || max_total_minor > MAX_SAFE_MINOR_UNITS {
+fn checked_bundle_cap(max_total_minor: Option<u64>) -> Result<Option<u64>, ProtocolError> {
+    if let Some(cap) = max_total_minor
+        && (cap == 0 || cap > MAX_SAFE_MINOR_UNITS)
+    {
         return Err(kind_mismatch());
     }
     Ok(max_total_minor)
@@ -164,14 +166,15 @@ mod tests {
 
     #[test]
     fn bundle_cap_rejects_zero_and_unsafe_js_integers() {
-        assert!(checked_bundle_cap(0).is_err());
-        assert_eq!(checked_bundle_cap(1).unwrap(), 1);
+        assert_eq!(checked_bundle_cap(None).unwrap(), None);
+        assert!(checked_bundle_cap(Some(0)).is_err());
+        assert_eq!(checked_bundle_cap(Some(1)).unwrap(), Some(1));
         assert_eq!(
-            checked_bundle_cap(MAX_SAFE_MINOR_UNITS).unwrap(),
-            MAX_SAFE_MINOR_UNITS
+            checked_bundle_cap(Some(MAX_SAFE_MINOR_UNITS)).unwrap(),
+            Some(MAX_SAFE_MINOR_UNITS)
         );
-        assert!(checked_bundle_cap(MAX_SAFE_MINOR_UNITS + 1).is_err());
-        assert!(checked_bundle_cap(u64::MAX).is_err());
+        assert!(checked_bundle_cap(Some(MAX_SAFE_MINOR_UNITS + 1)).is_err());
+        assert!(checked_bundle_cap(Some(u64::MAX)).is_err());
     }
 }
 
@@ -296,17 +299,21 @@ pub enum CheckoutIntakeRequest {
         order_preview: Option<Base64UrlBytes>,
         #[serde(default)]
         order_fields: Vec<OrderField>,
+        #[serde(default)]
+        recent_attempt_warning: Option<String>,
     },
     /// Authorize one shopping purchase in a single passkey tap: release the
-    /// named person/item records and saved card (with CVC) for `shop_origin`,
-    /// capped at `max_total_minor` in `currency`.
+    /// named person/item records and saved card (with stored CVC) for
+    /// `shop_origin`, optionally capped at `max_total_minor` in `currency`.
     Bundle {
         operation_id: OperationId,
         card_id: Token,
         record_ids: Vec<Token>,
         shop_origin: String,
-        max_total_minor: u64,
-        currency: String,
+        #[serde(default)]
+        max_total_minor: Option<u64>,
+        #[serde(default)]
+        currency: Option<String>,
         recipient_key: Base64UrlBytes,
         agent_description: String,
         challenge_url: String,
@@ -314,6 +321,8 @@ pub enum CheckoutIntakeRequest {
         order_preview: Option<Base64UrlBytes>,
         #[serde(default)]
         order_fields: Vec<OrderField>,
+        #[serde(default)]
+        recent_attempt_warning: Option<String>,
     },
     /// Without a card, the human takes over the browser for a login or code.
     Manual {
@@ -333,6 +342,8 @@ pub enum CheckoutIntakeRequest {
         order_preview: Option<Base64UrlBytes>,
         #[serde(default)]
         order_fields: Vec<OrderField>,
+        #[serde(default)]
+        recent_attempt_warning: Option<String>,
     },
     Result {
         operation_id: OperationId,
@@ -417,6 +428,16 @@ impl CeremonyBroker {
         effect: CardEffect,
         now_ms: u64,
     ) -> Result<CustodyPrepareResponse, ProtocolError> {
+        self.prepare_card_with_warning(operation_id, effect, None, now_ms)
+    }
+
+    fn prepare_card_with_warning(
+        &self,
+        operation_id: OperationId,
+        effect: CardEffect,
+        recent_attempt_warning: Option<String>,
+        now_ms: u64,
+    ) -> Result<CustodyPrepareResponse, ProtocolError> {
         if let CardEffect::CheckoutBundle {
             max_total_minor, ..
         } = &effect
@@ -486,7 +507,7 @@ impl CeremonyBroker {
                 }
                 _ => Vec::new(),
             };
-            let review = serde_json::json!({"card_effect":request.effect, "card":card, "record":record, "bundle_records":bundle_records, "host":host});
+            let review = serde_json::json!({"card_effect":request.effect, "card":card, "record":record, "bundle_records":bundle_records, "host":host, "recent_attempt_warning":recent_attempt_warning});
             let origin = self.origin_for_surface(&prepared.contribution.surface)?;
             let contribution_digest = prepared
                 .contribution
@@ -578,6 +599,7 @@ impl CeremonyBroker {
                 challenge_url,
                 None,
                 Vec::new(),
+                None,
                 now_ms,
             ),
             CheckoutIntakeRequest::Prepare {
@@ -589,6 +611,7 @@ impl CeremonyBroker {
                 challenge_url,
                 order_preview,
                 order_fields,
+                recent_attempt_warning,
             } => {
                 let order_preview = order_preview_bytes(order_preview)?;
                 let order_fields = checked_order_fields(order_fields)?;
@@ -605,6 +628,7 @@ impl CeremonyBroker {
                     challenge_url,
                     order_preview,
                     order_fields,
+                    recent_attempt_warning,
                     now_ms,
                 )
             }
@@ -620,6 +644,7 @@ impl CeremonyBroker {
                 challenge_url,
                 order_preview,
                 order_fields,
+                recent_attempt_warning,
             } => {
                 let max_total_minor = checked_bundle_cap(max_total_minor)?;
                 let order_preview = order_preview_bytes(order_preview)?;
@@ -638,6 +663,7 @@ impl CeremonyBroker {
                     challenge_url,
                     order_preview,
                     order_fields,
+                    recent_attempt_warning,
                     now_ms,
                 )
             }
@@ -655,6 +681,7 @@ impl CeremonyBroker {
                 challenge_url,
                 None,
                 Vec::new(),
+                None,
                 now_ms,
             ),
             CheckoutIntakeRequest::Site {
@@ -664,6 +691,7 @@ impl CeremonyBroker {
                 challenge_url,
                 order_preview,
                 order_fields,
+                recent_attempt_warning,
             } => {
                 let order_preview = order_preview_bytes(order_preview)?;
                 let order_fields = checked_order_fields(order_fields)?;
@@ -676,6 +704,7 @@ impl CeremonyBroker {
                     challenge_url,
                     order_preview,
                     order_fields,
+                    recent_attempt_warning,
                     now_ms,
                 )
             }
@@ -720,6 +749,7 @@ impl CeremonyBroker {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn prepare_checkout_channel(
         &self,
         operation_id: OperationId,
@@ -727,8 +757,11 @@ impl CeremonyBroker {
         challenge_url: String,
         order_preview: Option<Vec<u8>>,
         order_fields: Vec<OrderField>,
+        recent_attempt_warning: Option<String>,
         now_ms: u64,
     ) -> Result<CheckoutIntakeResponse, ProtocolError> {
+        let recent_attempt_warning =
+            recent_attempt_warning.filter(|w| !w.is_empty() && w.len() <= 512);
         let url = url::Url::parse(&challenge_url).map_err(|_| kind_mismatch())?;
         if challenge_url.len() > 256
             || url.scheme() != "http"
@@ -750,7 +783,12 @@ impl CeremonyBroker {
         {
             return Err(operation_conflict());
         }
-        let prepared = self.prepare_card(operation_id.clone(), effect, now_ms)?;
+        let prepared = self.prepare_card_with_warning(
+            operation_id.clone(),
+            effect,
+            recent_attempt_warning,
+            now_ms,
+        )?;
         let mut channels = self.inner.cards.channels.lock();
         channels.retain(|_, c| c.expires_at_ms > now_ms);
         channels.entry(operation_id).or_insert(Channel {
