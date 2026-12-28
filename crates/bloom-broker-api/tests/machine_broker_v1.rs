@@ -275,14 +275,6 @@ fn machine_requests() -> Vec<MachineBrokerRequest> {
             record_id: token("wife"),
             kind: RecordKind::Person,
             label: "Wife".into(),
-            origin: None,
-        }),
-        MachineBrokerRequest::RecordSave(RecordSaveRequest {
-            operation_id: operation(92),
-            record_id: token("shop-login"),
-            kind: RecordKind::Login,
-            label: "Shop".into(),
-            origin: Some("https://shop.example".into()),
         }),
         MachineBrokerRequest::RecordDelete(RecordDeleteRequest {
             operation_id: operation(91),
@@ -599,7 +591,6 @@ fn machine_responses() -> Vec<MachineBrokerResponse> {
             record_id: token("wife"),
             kind: RecordKind::Person,
             label: "Wife".into(),
-            origin: None,
             fields: vec![RecordField::GivenName, RecordField::AddressLine1],
             revision: "rev-wife-1".into(),
         }]),
@@ -663,7 +654,7 @@ fn every_machine_broker_variant_matches_frozen_v1_frames() {
     assert_wire_digest(
         "machine requests",
         machine_requests(),
-        "ea1a4073cc65a50f2a04fb9f908e5594d1a10995d4041c462c237165af3d9a76",
+        "80ec99d89356cb5407dcd987ed11fb89f6138bed76068b5ec18f21d1f0ae9081",
     );
     assert_wire_digest(
         "machine responses",

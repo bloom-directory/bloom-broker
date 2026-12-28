@@ -7,7 +7,6 @@ pub(crate) fn record(value: south::RecordPublic) -> north::RecordPublic {
         record_id: value.record_id,
         kind: kind(value.kind),
         label: value.label,
-        origin: value.origin,
         fields: value.fields.into_iter().map(field).collect(),
         revision: value.revision,
     }
@@ -16,16 +15,12 @@ pub(crate) fn record(value: south::RecordPublic) -> north::RecordPublic {
 pub(crate) fn kind(value: south::RecordKind) -> north::RecordKind {
     match value {
         south::RecordKind::Person => north::RecordKind::Person,
-        south::RecordKind::Login => north::RecordKind::Login,
-        south::RecordKind::Item => north::RecordKind::Item,
     }
 }
 
 pub(crate) fn kind_to_signer(value: north::RecordKind) -> south::RecordKind {
     match value {
         north::RecordKind::Person => south::RecordKind::Person,
-        north::RecordKind::Login => south::RecordKind::Login,
-        north::RecordKind::Item => south::RecordKind::Item,
     }
 }
 
@@ -48,9 +43,6 @@ fn field(value: south::RecordField) -> north::RecordField {
         south::RecordField::Region => north::RecordField::Region,
         south::RecordField::PostalCode => north::RecordField::PostalCode,
         south::RecordField::Country => north::RecordField::Country,
-        south::RecordField::Username => north::RecordField::Username,
-        south::RecordField::Password => north::RecordField::Password,
-        south::RecordField::Value => north::RecordField::Value,
     }
 }
 
@@ -86,9 +78,8 @@ mod tests {
     fn projections_preserve_every_wire_field() {
         let record = south::RecordPublic {
             record_id: south::Token::new("test").unwrap(),
-            kind: south::RecordKind::Login,
+            kind: south::RecordKind::Person,
             label: "Test".into(),
-            origin: Some("https://shop.example".into()),
             fields: vec![
                 south::RecordField::GivenName,
                 south::RecordField::FamilyName,
@@ -107,8 +98,6 @@ mod tests {
                 south::RecordField::Region,
                 south::RecordField::PostalCode,
                 south::RecordField::Country,
-                south::RecordField::Username,
-                south::RecordField::Password,
             ],
             revision: "rev-1".into(),
         };

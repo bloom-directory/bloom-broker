@@ -278,14 +278,6 @@ pub enum CheckoutIntakeRequest {
         #[serde(default)]
         recent_attempt_warning: Option<String>,
     },
-    /// Without a card, the human takes over the browser for a login or code.
-    Manual {
-        operation_id: OperationId,
-        #[serde(default)]
-        card_id: Option<Token>,
-        agent_description: String,
-        challenge_url: String,
-    },
     /// Pay with the payment method saved in the buyer's merchant account.
     Site {
         operation_id: OperationId,
@@ -567,23 +559,6 @@ impl CeremonyBroker {
                     now_ms,
                 )
             }
-            CheckoutIntakeRequest::Manual {
-                operation_id,
-                card_id,
-                agent_description,
-                challenge_url,
-            } => self.prepare_checkout_channel(
-                operation_id,
-                CardEffect::ManualCheckout {
-                    card_id,
-                    agent_description,
-                },
-                challenge_url,
-                None,
-                Vec::new(),
-                None,
-                now_ms,
-            ),
             CheckoutIntakeRequest::Site {
                 operation_id,
                 facts,

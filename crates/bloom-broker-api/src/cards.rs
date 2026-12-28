@@ -10,9 +10,6 @@ pub struct RecordPublic {
     pub record_id: Token,
     pub kind: RecordKind,
     pub label: String,
-    /// The only site a login is ever released to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub origin: Option<String>,
     pub fields: Vec<RecordField>,
     /// Random token regenerated on every save so callers detect replacement.
     pub revision: String,
@@ -21,9 +18,6 @@ pub struct RecordPublic {
 #[serde(rename_all = "snake_case")]
 pub enum RecordKind {
     Person,
-    Login,
-    /// One named value, such as a tax ID. The agent never reads it.
-    Item,
 }
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,9 +39,6 @@ pub enum RecordField {
     Region,
     PostalCode,
     Country,
-    Username,
-    Password,
-    Value,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -56,9 +47,6 @@ pub struct RecordSaveRequest {
     pub record_id: Token,
     pub kind: RecordKind,
     pub label: String,
-    /// Required for a login; absent for a person.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub origin: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
