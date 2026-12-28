@@ -1269,7 +1269,6 @@ impl BrokerRpcService {
                     expected_input_class: Token::new("policy_update_credential_prf")?,
                     browser_output_recipient_key: None,
                     petal_key_scope: None,
-                    legacy_passkey_migration: None,
                     wallet_seed_profile: None,
                     derivation_requests: Vec::new(),
                 },

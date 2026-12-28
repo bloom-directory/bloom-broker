@@ -117,7 +117,6 @@ fn custody_prepare() -> CustodyPrepareRequest {
         expected_input_class: token("none"),
         browser_output_recipient_key: None,
         petal_key_scope: None,
-        legacy_passkey_migration: None,
         wallet_seed_profile: None,
         derivation_requests: Vec::new(),
         account_terms: None,
@@ -449,7 +448,6 @@ fn account_allocate_prepare() -> CustodyPrepareRequest {
         expected_input_class: token("generic-custody-v1"),
         browser_output_recipient_key: None,
         petal_key_scope: None,
-        legacy_passkey_migration: None,
         wallet_seed_profile: None,
         derivation_requests: terms.derivations.clone(),
         account_terms: Some(terms),
@@ -470,7 +468,6 @@ fn account_retire_prepare() -> CustodyPrepareRequest {
         expected_input_class: token("generic-custody-v1"),
         browser_output_recipient_key: None,
         petal_key_scope: None,
-        legacy_passkey_migration: None,
         wallet_seed_profile: None,
         derivation_requests: Vec::new(),
         account_terms: Some(terms),
@@ -651,7 +648,7 @@ fn every_machine_broker_variant_matches_frozen_v1_frames() {
     assert_wire_digest(
         "machine requests",
         machine_requests(),
-        "4b5a2875560d09b08c808e2a401748df8e5aaf9fbbc4e09f51bbe4768df8326f",
+        "ade734867559ee71b23784c6f8c8d83a0fec519c9f9b090f75c3fd92f8f59e7b",
     );
     assert_wire_digest(
         "machine responses",

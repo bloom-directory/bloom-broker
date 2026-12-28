@@ -4478,7 +4478,6 @@ async fn prepare_wallet_backup(
             expected_input_class: Token::new("generic-custody-v1").expect("static token"),
             browser_output_recipient_key: None,
             petal_key_scope: None,
-            legacy_passkey_migration: None,
             wallet_seed_profile: None,
             derivation_requests: vec![],
         },

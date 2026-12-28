@@ -192,13 +192,6 @@ pub enum ApprovalPrepareState {
     AwaitingCeremony,
 }
 
-/// Retired v1 passkey migration terms. Uninhabited, so the
-/// `legacy_passkey_migration` key still serializes as `null` (keeping request
-/// digests and stored sessions stable) and older peers sending `null` still
-/// decode, while any actual migration terms are rejected.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub enum RetiredLegacyPasskeyMigration {}
-
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustodyPrepareRequest {
@@ -215,8 +208,6 @@ pub struct CustodyPrepareRequest {
     pub browser_output_recipient_key: Option<Base64UrlBytes>,
     #[serde(default)]
     pub petal_key_scope: Option<PetalKeyScope>,
-    #[serde(default)]
-    pub legacy_passkey_migration: Option<RetiredLegacyPasskeyMigration>,
     /// Selected root seed profile for wallet registration/import.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wallet_seed_profile: Option<crate::WalletSeedProfile>,
@@ -803,7 +794,6 @@ mod tests {
             expected_input_class: Token::new("passkey-prf").unwrap(),
             browser_output_recipient_key: None,
             petal_key_scope: None,
-            legacy_passkey_migration: None,
             wallet_seed_profile: None,
             derivation_requests: Vec::new(),
             account_terms: None,
@@ -824,15 +814,6 @@ mod tests {
                 .code,
             ProtocolErrorCode::MalformedFrame
         );
-    }
-
-    #[test]
-    fn retired_legacy_migration_key_accepts_only_null() {
-        let mut value = serde_json::to_value(registration_prepare(None)).unwrap();
-        assert_eq!(value["legacy_passkey_migration"], serde_json::Value::Null);
-        assert!(serde_json::from_value::<CustodyPrepareRequest>(value.clone()).is_ok());
-        value["legacy_passkey_migration"] = serde_json::json!({"wallet_name": "old"});
-        assert!(serde_json::from_value::<CustodyPrepareRequest>(value).is_err());
     }
 
     fn allocation_terms() -> AccountTerms {

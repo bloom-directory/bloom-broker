@@ -1300,10 +1300,9 @@ dependencies = [
 [[package]]
 name = "bloom-signer"
 version = "0.1.0"
-source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce#ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce"
+source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=abbc74756f406c04a4adecb90ea8f2b2a26fc963#abbc74756f406c04a4adecb90ea8f2b2a26fc963"
 dependencies = [
  "base64 0.22.1",
- "blake3",
  "bloom-audit-checkpoint",
  "bloom-platform-containment",
  "bloom-relay-admin-client",
@@ -1348,7 +1347,7 @@ dependencies = [
 [[package]]
 name = "bloom-signer-api"
 version = "0.1.0"
-source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce#ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce"
+source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=abbc74756f406c04a4adecb90ea8f2b2a26fc963#abbc74756f406c04a4adecb90ea8f2b2a26fc963"
 dependencies = [
  "bloom-rpc-wire",
  "ed25519-dalek 3.0.0",
@@ -1357,14 +1356,13 @@ dependencies = [
  "serde_jcs",
  "serde_json",
  "sha2 0.11.1",
- "thiserror",
  "url",
 ]
 
 [[package]]
 name = "bloom-signer-backend-api"
 version = "0.1.0"
-source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce#ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce"
+source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=abbc74756f406c04a4adecb90ea8f2b2a26fc963#abbc74756f406c04a4adecb90ea8f2b2a26fc963"
 dependencies = [
  "bloom-signer-api",
  "serde",
@@ -1375,7 +1373,7 @@ dependencies = [
 [[package]]
 name = "bloom-signer-backend-local"
 version = "0.1.0"
-source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce#ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce"
+source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=abbc74756f406c04a4adecb90ea8f2b2a26fc963#abbc74756f406c04a4adecb90ea8f2b2a26fc963"
 dependencies = [
  "bip32 0.6.0",
  "bloom-signer-api",
@@ -1391,14 +1389,13 @@ dependencies = [
  "serde_jcs",
  "serde_json",
  "sha2 0.11.1",
- "sha3 0.12.0",
  "zeroize",
 ]
 
 [[package]]
 name = "bloom-signer-derive"
 version = "0.1.0"
-source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce#ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce"
+source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=abbc74756f406c04a4adecb90ea8f2b2a26fc963#abbc74756f406c04a4adecb90ea8f2b2a26fc963"
 dependencies = [
  "bip39",
  "ed25519-dalek 3.0.0",
@@ -1415,7 +1412,7 @@ dependencies = [
 [[package]]
 name = "bloom-signer-process-hardening"
 version = "0.1.0"
-source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce#ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce"
+source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=abbc74756f406c04a4adecb90ea8f2b2a26fc963#abbc74756f406c04a4adecb90ea8f2b2a26fc963"
 dependencies = [
  "libc",
  "zeroize",
@@ -1424,7 +1421,7 @@ dependencies = [
 [[package]]
 name = "bloom-signer-vectors"
 version = "0.1.0"
-source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce#ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce"
+source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=abbc74756f406c04a4adecb90ea8f2b2a26fc963#abbc74756f406c04a4adecb90ea8f2b2a26fc963"
 
 [[package]]
 name = "bloom-solana-clear-signing"

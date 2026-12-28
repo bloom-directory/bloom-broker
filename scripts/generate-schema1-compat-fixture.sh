@@ -37,7 +37,6 @@ injection = anchor + '''    if let Some(output) = std::env::var_os("BLOOM_SCHEMA
                 expected_input_class: Token::new("policy-document").unwrap(),
                 browser_output_recipient_key: None,
                 petal_key_scope: None,
-                legacy_passkey_migration: None,
                 wallet_seed_profile: None,
                 derivation_requests: Vec::new(),
             },

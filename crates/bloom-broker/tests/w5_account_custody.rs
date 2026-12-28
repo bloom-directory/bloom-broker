@@ -419,7 +419,6 @@ fn custody_request(
         expected_input_class: input_class,
         browser_output_recipient_key: None,
         petal_key_scope: None,
-        legacy_passkey_migration: None,
         wallet_seed_profile: None,
         derivation_requests: Vec::new(),
         account_terms: None,

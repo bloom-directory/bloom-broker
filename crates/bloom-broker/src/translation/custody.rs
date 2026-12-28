@@ -41,7 +41,6 @@ pub(crate) fn prepare_to_signer(
         petal_key_scope: value.petal_key_scope.map(petal_scope_to_signer),
         // Retired wire field kept as null for request-digest compatibility;
         // drop on the next breaking protocol bump.
-        legacy_passkey_migration: None,
         wallet_seed_profile: value
             .wallet_seed_profile
             .as_ref()
@@ -197,7 +196,6 @@ mod tests {
             expected_input_class: north::Token::new("passkey-prf").unwrap(),
             browser_output_recipient_key: None,
             petal_key_scope: None,
-            legacy_passkey_migration: None,
             wallet_seed_profile: None,
             derivation_requests: Vec::new(),
             account_terms: None,
@@ -248,7 +246,6 @@ mod tests {
             expected_input_class: north::Token::new("scope-10").unwrap(),
             browser_output_recipient_key: None,
             petal_key_scope: Some(scope),
-            legacy_passkey_migration: None,
             wallet_seed_profile: None,
             derivation_requests: Vec::new(),
             account_terms: None,
