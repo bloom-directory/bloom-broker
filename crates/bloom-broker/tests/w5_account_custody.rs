@@ -3273,3 +3273,197 @@ process.stdout.write("ok");"#,
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn petal_claim_disallowed_destination_is_refused_before_opening_ceremony() {
+    use bloom_broker_api::{
+        CanonicalWalletPolicy, ClaimAssurance, ClaimAssuranceLevel, DeclaredDestination,
+        DeclaredFee, PetalUseClaim, PolicyCommitUpdateRequest, PolicyDestination,
+        PolicyUpdateRequest, ProtocolErrorCode,
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut stack = account_stack(directory.path(), "petal-dest").await;
+    let authenticator = VirtualAuthenticator::generate();
+    let wallet_id = Token::new("petal-dest").unwrap();
+    register_bip39_wallet(&mut stack, &wallet_id, &authenticator, None).await;
+
+    let package = digest("e1");
+    let route = "petals/dest-check/send.json";
+    let class = Token::new("dest.send").unwrap();
+    let allowed_destination = "FT23ewccKxfccjYoomz6CygaDqxPYjzx3xaEzMLJT92x";
+    let disallowed_destination = "GWGW3TzM5dEDV38xK1F8chQJptJ6aywQkwksgfhKztEu";
+
+    let provenance = authorize_fixture_petal(
+        &mut stack,
+        &authenticator,
+        &wallet_id,
+        &package,
+        route,
+        &class,
+    )
+    .await;
+
+    // Commit a policy update allowing only `allowed_destination` on solana.
+    let baseline = stack.authority.policy_snapshot(&wallet_id).unwrap();
+    let old: CanonicalWalletPolicy =
+        serde_json::from_slice(&baseline.canonical_policy.decode()).unwrap();
+    let mut proposed = old.clone();
+    proposed.allowed_destinations.push(PolicyDestination {
+        chain: Token::new("solana").unwrap(),
+        destination: allowed_destination.into(),
+    });
+    let policy_bytes = serde_jcs::to_vec(&proposed).unwrap();
+    let update = PolicyUpdateRequest {
+        operation_id: stack.next_operation(),
+        wallet_id: wallet_id.clone(),
+        baseline_version: baseline.version,
+        baseline_digest: baseline.policy_digest,
+        proposed_canonical_policy: Base64UrlBytes::from_bytes(&policy_bytes),
+        proposed_policy_digest: Digest32::from_bytes(Sha256::digest(&policy_bytes).into()),
+        authority_diff_digest: bloom_broker::authority::canonical_policy_authority_diff(
+            &old, &proposed,
+        )
+        .digest()
+        .unwrap(),
+        assurance_level: Token::new("user_verified").unwrap(),
+    };
+    let prepared_update = match MachineBrokerService::dispatch(
+        stack.broker.as_ref(),
+        MachineBrokerRequest::PolicyValidateUpdate(update.clone()),
+    )
+    .await
+    .unwrap()
+    {
+        MachineBrokerResponse::PolicyValidateUpdate(p) => p,
+        other => panic!("unexpected policy prepare: {other:?}"),
+    };
+    let custody = custody_request(
+        CeremonyKind::PolicyUpdate,
+        update.operation_id.clone(),
+        Some(wallet_id.clone()),
+        None,
+        update.terms_digest().unwrap(),
+        Token::new("policy_update_credential_prf").unwrap(),
+    );
+    let receipt = complete_custody_assertion(
+        &mut stack,
+        &custody,
+        &prepared_update.ceremony_url,
+        &authenticator,
+        3,
+    )
+    .await;
+    MachineBrokerService::dispatch(
+        stack.broker.as_ref(),
+        MachineBrokerRequest::PolicyCommitUpdate(PolicyCommitUpdateRequest {
+            operation_id: update.operation_id,
+            ceremony_receipt: receipt,
+        }),
+    )
+    .await
+    .unwrap();
+
+    let accounts = wallet_accounts(&stack, &wallet_id).await;
+    let account = accounts
+        .accounts
+        .iter()
+        .find(|a| a.derivation_profile == DerivationProfile::Bip44SolanaSlip10Ed25519V1)
+        .unwrap();
+    let public = wallet_public(&stack, &wallet_id).await;
+    let payload = b"petal-dest-preflight-payload";
+    let mut terms = sign_terms(&public, account.key_ref.clone(), payload, &provenance);
+    terms.subject = ApprovalSubject::Petal {
+        package_hash: package.clone(),
+        route: route.into(),
+        agent_id: None,
+    };
+    terms.allowed_crypto_suites = vec![CryptoSuite::Ed25519Message];
+    terms.selector = ApprovalSelector::Petal {
+        package_hash: package.clone(),
+        route: route.into(),
+        allowed_operation_classes: vec![class.clone()],
+        route_grants: vec![],
+        required_claim_assurance: ClaimAssuranceLevel::MachineAsserted,
+    };
+
+    let make_claim = |destination: &str| PetalUseClaim {
+        package_hash: package.clone(),
+        route: route.into(),
+        operation_class: class.clone(),
+        crypto_suite: CryptoSuite::Ed25519Message,
+        payload_digest: Digest32::from_bytes(Sha256::digest(payload).into()),
+        ordered_hashes: vec![Digest32::from_bytes(Sha256::digest(payload).into())],
+        declared_debits: vec![],
+        declared_destinations: vec![DeclaredDestination {
+            chain: Token::new("solana").unwrap(),
+            destination: destination.into(),
+        }],
+        declared_fee: DeclaredFee::None,
+        nonce: RequestNonce::from_bytes([0x42; 16]),
+        claim_assurance: ClaimAssurance::MachineAsserted,
+    };
+
+    // Disallowed destination must be refused before creating a ceremony session.
+    let disallowed_op = stack.next_operation();
+    let error = MachineBrokerService::dispatch(
+        stack.broker.as_ref(),
+        MachineBrokerRequest::SealedApprovalPrepare(bloom_broker_api::ApprovalPrepareRequest {
+            evm_reported_token: None,
+            surface_selection: bloom_broker_api::CeremonySurfaceSelection::Default,
+            operation_id: disallowed_op.clone(),
+            terms: terms.clone(),
+            canonical_plan_facts_digest: terms.approval_digest().unwrap(),
+            evm_review_payloads: Vec::new(),
+            message_review_payloads: Vec::new(),
+            safe_review_payloads: Vec::new(),
+            petal_use_claim: Some(make_claim(disallowed_destination)),
+            system_use_claim: None,
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, ProtocolErrorCode::ClaimInvalid);
+    assert!(
+        error.message.contains(disallowed_destination)
+            && error.message.contains("outside wallet policy"),
+        "unexpected error: {}",
+        error.message
+    );
+    assert!(
+        stack
+            .broker
+            .ceremony()
+            .public_status(&disallowed_op)
+            .is_err(),
+        "refused petal claim must not create a ceremony session"
+    );
+
+    // Allowed destination succeeds and opens a ceremony session.
+    let allowed_op = stack.next_operation();
+    let prepared = MachineBrokerService::dispatch(
+        stack.broker.as_ref(),
+        MachineBrokerRequest::SealedApprovalPrepare(bloom_broker_api::ApprovalPrepareRequest {
+            evm_reported_token: None,
+            surface_selection: bloom_broker_api::CeremonySurfaceSelection::Default,
+            operation_id: allowed_op.clone(),
+            terms,
+            canonical_plan_facts_digest: digest("e2"),
+            evm_review_payloads: Vec::new(),
+            message_review_payloads: Vec::new(),
+            safe_review_payloads: Vec::new(),
+            petal_use_claim: Some(make_claim(allowed_destination)),
+            system_use_claim: None,
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        prepared,
+        MachineBrokerResponse::SealedApprovalPrepare(_)
+    ));
+    assert!(
+        stack.broker.ceremony().public_status(&allowed_op).is_ok(),
+        "allowed petal claim must open a ceremony session"
+    );
+}

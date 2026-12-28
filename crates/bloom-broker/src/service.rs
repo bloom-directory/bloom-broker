@@ -1074,6 +1074,13 @@ impl BrokerRpcService {
                 };
             }
         }
+        self.authority
+            .validate_claim_destinations(
+                &request.terms,
+                request.petal_use_claim.as_ref(),
+                request.system_use_claim.as_ref(),
+            )
+            .map_err(authority_error)?;
         let (exact_ordered_payload_digests, exact_ordered_hashes) = match &request.terms.selector {
             ApprovalSelector::Exact {
                 ordered_payload_digests,
