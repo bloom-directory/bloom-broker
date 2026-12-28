@@ -237,7 +237,6 @@ impl BrokerRpcService {
                     record_id: request.record_id,
                     record_kind: translate_cards::kind_to_signer(request.kind),
                     label: request.label,
-                    origin: request.origin,
                 },
                 self.clock.now_ms(false)?,
             )?)),

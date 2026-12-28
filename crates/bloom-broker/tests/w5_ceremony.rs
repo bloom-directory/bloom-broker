@@ -786,7 +786,6 @@ async fn failed_verifying_write_leaves_card_ceremony_retryable() {
                 record_id: Token::new("self").unwrap(),
                 record_kind: bloom_signer_api::RecordKind::Person,
                 label: "Me".into(),
-                origin: None,
             },
             card_test_now(),
         )
@@ -839,7 +838,6 @@ async fn private_record_save_and_release_use_real_signer_and_hide_values() {
                 record_id: Token::new("wife").unwrap(),
                 record_kind: bloom_signer_api::RecordKind::Person,
                 label: "Wife".into(),
-                origin: None,
             },
             card_test_now(),
         )
@@ -865,7 +863,6 @@ async fn private_record_save_and_release_use_real_signer_and_hide_values() {
                 record_id: Token::new("self").unwrap(),
                 record_kind: bloom_signer_api::RecordKind::Person,
                 label: "Me".into(),
-                origin: None,
             },
             card_test_now(),
         )
@@ -1233,42 +1230,6 @@ async fn card_checkout_private_delivery_replays_and_manual_has_no_release() {
         .await
         .unwrap();
     assert_eq!(completed_session.status(), StatusCode::FORBIDDEN);
-    let manual = match card_intake(
-        &socket,
-        CheckoutIntakeRequest::Manual {
-            operation_id: operation("a3"),
-            card_id: Some(card_id),
-            agent_description: "Manual review".into(),
-            challenge_url: challenge.into(),
-        },
-    )
-    .await
-    {
-        CheckoutIntakeResponse::Prepared(p) => p,
-        _ => panic!("manual rejected"),
-    };
-    assert_eq!(
-        card_approve(
-            &broker,
-            &manual,
-            &auth,
-            serde_json::json!({"credential_prf":prf}),
-            4
-        )
-        .await
-        .0,
-        StatusCode::OK
-    );
-    let manual_receipt = card_intake(
-        &socket,
-        CheckoutIntakeRequest::Result {
-            operation_id: operation("a3"),
-        },
-    )
-    .await;
-    assert!(matches!(manual_receipt, CheckoutIntakeResponse::Result {
-        receipt:Some(ref receipt),..
-    } if receipt.encrypted_browser_result.is_none()));
     service.abort();
     let denied_socket = dir.path().join("denied.sock");
     let listener = bind_checkout_intake(&denied_socket).unwrap();
@@ -1432,7 +1393,6 @@ fn a_failed_card_projection_read_releases_the_signer_reservation() {
         record_id: Token::new(id).unwrap(),
         record_kind: bloom_signer_api::RecordKind::Person,
         label: "Synthetic".into(),
-        origin: None,
     };
     signer.fail_card_list.store(true, Ordering::SeqCst);
     assert!(
@@ -1486,33 +1446,25 @@ async fn card_takeover_and_site_checkout_release_no_card() {
     let uid = fs::metadata(dir.path()).unwrap().uid();
     let service = tokio::spawn(serve_checkout_listener(broker.clone(), listener, uid));
     let challenge = "http://localhost:28740/private?token=test-capability";
-    let requests = [
-        CheckoutIntakeRequest::Manual {
-            operation_id: operation("b4"),
-            card_id: None,
-            agent_description: "Log in to the shop".into(),
-            challenge_url: challenge.into(),
+    let requests = [CheckoutIntakeRequest::Site {
+        operation_id: operation("b5"),
+        facts: CheckoutFacts {
+            origin: "https://merchant.example".into(),
+            payment_frame_origins: vec![],
+            total_minor: 4990,
+            currency: "CHF".into(),
+            installments: 1,
+            recurring: false,
+            renewal_minor: None,
+            renewal_period: None,
+            renewal_starts_on: None,
         },
-        CheckoutIntakeRequest::Site {
-            operation_id: operation("b5"),
-            facts: CheckoutFacts {
-                origin: "https://merchant.example".into(),
-                payment_frame_origins: vec![],
-                total_minor: 4990,
-                currency: "CHF".into(),
-                installments: 1,
-                recurring: false,
-                renewal_minor: None,
-                renewal_period: None,
-                renewal_starts_on: None,
-            },
-            agent_description: "Shop's saved card".into(),
-            challenge_url: challenge.into(),
-            order_preview: None,
-            order_fields: vec![],
-        },
-    ];
-    for (count, (id, request)) in (2..).zip(["b4", "b5"].into_iter().zip(requests)) {
+        agent_description: "Shop's saved card".into(),
+        challenge_url: challenge.into(),
+        order_preview: None,
+        order_fields: vec![],
+    }];
+    for (count, (id, request)) in (2..).zip(["b5"].into_iter().zip(requests)) {
         let prepared = match card_intake(&socket, request).await {
             CheckoutIntakeResponse::Prepared(prepared) => prepared,
             CheckoutIntakeResponse::Error { message } => panic!("{id} rejected: {message}"),

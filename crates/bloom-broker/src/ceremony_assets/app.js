@@ -13,8 +13,6 @@ const rawKeyInput = document.getElementById("raw-key-input");
 const cardFields = document.getElementById("card-fields");
 const recordFields = document.getElementById("record-fields");
 const recordPerson = document.getElementById("record-person");
-const recordLogin = document.getElementById("record-login");
-const recordItem = document.getElementById("record-item");
 const cardCvcFields = document.getElementById("card-cvc-fields");
 const formError = document.getElementById("form-error");
 const panelTitle = document.getElementById("panel-title");
@@ -1462,32 +1460,21 @@ function renderCardReview(session) {
   const effect = manifest.card_effect;
   if (["save_record", "delete_record", "fill_record"].includes(effect.kind)) {
     const saving = effect.kind === "save_record", filling = effect.kind === "fill_record";
-    const recordKind = saving ? effect.record_kind : manifest.record?.kind;
-    const login = recordKind === "login", item = recordKind === "item";
     const hidesNumber = filling && effect.scope.fields.includes("document_number");
-    const signIn = filling && login, visible = filling && effect.agent_visible;
-    const [title, lede, button] = saving && login ? ["Save a login", "Enter the username and password once, privately. Agents see the label and the website, never the password.", "Save with passkey"]
-      : saving && item ? ["Save an item", "Enter the value once, privately. Agents see the label, never the value.", "Save with passkey"]
-      : saving ? ["Save your details", "Enter details once, privately. Agents can see the label and which fields are saved, but not their values.", "Save with passkey"]
-      : filling && item ? ["Fill a saved item", `Bloom types this saved item on ${effect.scope.origin}. Bloom hides it from the agent's view of the page.` + (visible ? " For 30 minutes Bloom may type it into later forms on this website without asking again; a form inside a payment frame not named here asks once more." : "") + " This does not authorize payment.", "Fill with passkey"]
-      : signIn ? ["Sign in", `Bloom types your password on ${effect.scope.origin} and signs in. The agent never sees the password. The agent then acts in your account there, and can read the username.`, "Sign in with passkey"]
-      : visible ? ["Fill your details", "Bloom fills these saved details on this website. After this, the agent can read these details on the page" + (hidesNumber ? ", except the document number; Bloom hides it from the agent's view of the page" : "") + ". For 30 minutes Bloom also fills them into later forms on this website without asking again; a form inside a payment frame not named here asks once more. This does not authorize payment.", "Fill with passkey"]
+    const visible = filling && effect.agent_visible;
+    const [title, lede, button] = saving ? ["Save your details", "Enter details once, privately. Agents can see the label and which fields are saved, but not their values.", "Save with passkey"]
+      : visible ? ["Fill your details", "Bloom unlocks these saved non-document contact details for this 8-hour browser session and fills them on this website. After this, the agent can read these details on the page" + (hidesNumber ? ", except the document number; Bloom hides it from the agent's view of the page" : "") + ". This does not authorize payment.", "Fill with passkey"]
       : filling ? ["Autofill details", "Share only these saved fields with this website. This does not authorize payment.", "Autofill with passkey"]
       : ["Delete saved details", "Remove these saved details from Bloom. Existing bookings and accounts are unaffected.", "Delete with passkey"];
     document.getElementById("page-title").textContent = title;
     document.getElementById("page-lede").textContent = lede;
     approve.textContent = button;
     const facts = el("dl", {class:"facts"});
-    facts.append(el("dt",{},login ? "Login" : item ? "Item" : "Details"),el("dd",{},saving ? effect.label : (manifest.record?.label || effect.record_id)));
+    facts.append(el("dt",{},"Details"),el("dd",{},saving ? effect.label : (manifest.record?.label || effect.record_id)));
     const nodes = [facts];
-    if (saving && login) {
-      // The agent proposes the site, so the person must read it.
-      nodes.push(el("p",{class:"login-origin"},el("strong",{},effect.origin)),
-        el("p",{},"Check this address. Bloom will only ever type this password there."));
-    }
     if (filling) {
-      facts.append(el("dt",{},"Website"),el("dd",{},effect.scope.origin));
-      if (!signIn) facts.append(el("dt",{},"Receiving frames"),el("dd",{},effect.scope.frame_origins.join(", ")),
+      facts.append(el("dt",{},"Website"),el("dd",{},effect.scope.origin),
+        el("dt",{},"Receiving frames"),el("dd",{},effect.scope.frame_origins.join(", ")),
         el("dt",{},"Fields"),el("dd",{},effect.scope.fields.map(field=>field.replaceAll("_"," ")).join(", ")));
       if (effect.agent_description) nodes.push(el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description));
     }
@@ -1495,10 +1482,8 @@ function renderCardReview(session) {
     const expiry=el("p",{class:"expiry"});reviewNode.append(expiry);startExpiry(session,expiry);
     return;
   }
-  const handoff = effect.kind === "manual_checkout" && !effect.card_id;
   const page = document.getElementById("ceremony-page");
-  page?.classList?.toggle("browser-handoff", handoff);
-  page?.classList?.remove("request-expired");
+  page?.classList?.remove("browser-handoff", "request-expired");
   panelKicker.textContent = "Step 1 of 2 · Check";
   const facts = el("dl", {class: "facts"});
   const fact = (name, value) => facts.append(el("dt", {}, name), el("dd", {}, value));
@@ -1578,27 +1563,9 @@ function renderCardReview(session) {
       })
       .catch(() => {});
     reviewNode.replaceChildren(facts, entered, preview, el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description), el("p", {}, "Bloom reports the merchant's confirmation; it does not verify your bank charge."));
-  } else if (effect.kind === "manual_checkout" && !effect.card_id) {
-    document.getElementById("page-title").textContent = "Open Bloom's browser";
-    panelKicker.textContent = "Review this request";
-    panelTitle.textContent = "Your task";
-    approve.textContent = "Open browser with passkey";
-    document.getElementById("page-lede").textContent = "Continue where your agent stopped. No payment is approved and no saved card is shared.";
-    statusNode.textContent = "";
-    const steps = effect.agent_description.split(/(?<=[.!?])\s+(?=[A-Z])|\n+/u).filter(Boolean);
-    const instructions = el("details", {class: "agent-instructions", open: ""},
-      el("summary", {}, "Agent instructions · not verified by Bloom"),
-      el("ul", {}, ...steps.map(step => el("li", {}, step))));
-    reviewNode.replaceChildren(facts, instructions,
-      el("p", {class: "handoff-return"}, "When finished, click Done to return control to your agent."));
-  } else if (effect.kind === "manual_checkout") {
-    approve.textContent = "Open private view with passkey";
-    document.getElementById("page-lede").textContent = "Payment facts could not be verified. Open the private view to finish yourself. No saved card will be released and no automated payment is approved.";
-    reviewNode.replaceChildren(facts, el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description));
   } else reviewNode.replaceChildren(facts);
   const expiry = el("p", {class: "expiry"});
-  if (handoff) reviewNode.prepend(expiry);
-  else reviewNode.append(expiry);
+  reviewNode.append(expiry);
   startExpiry(session, expiry);
 }
 
@@ -2464,91 +2431,19 @@ function setupCardFields() {
   }
 }
 
-// ISO 3166 country code and its ITU calling code. People know their country,
-// not its code: the form shows flag and name and stores the code.
-const CALLING_CODES = "AD376 AE971 AF93 AG1 AI1 AL355 AM374 AO244 AR54 AS1 AT43 AU61 AW297 AX358 AZ994 BA387 BB1 BD880 BE32 BF226 BG359 BH973 BI257 BJ229 BL590 BM1 BN673 BO591 BQ599 BR55 BS1 BT975 BW267 BY375 BZ501 CA1 CC61 CD243 CF236 CG242 CH41 CI225 CK682 CL56 CM237 CN86 CO57 CR506 CU53 CV238 CW599 CX61 CY357 CZ420 DE49 DJ253 DK45 DM1 DO1 DZ213 EC593 EE372 EG20 EH212 ER291 ES34 ET251 FI358 FJ679 FK500 FM691 FO298 FR33 GA241 GB44 GD1 GE995 GF594 GG44 GH233 GI350 GL299 GM220 GN224 GP590 GQ240 GR30 GT502 GU1 GW245 GY592 HK852 HN504 HR385 HT509 HU36 ID62 IE353 IL972 IM44 IN91 IO246 IQ964 IR98 IS354 IT39 JE44 JM1 JO962 JP81 KE254 KG996 KH855 KI686 KM269 KN1 KP850 KR82 KW965 KY1 KZ7 LA856 LB961 LC1 LI423 LK94 LR231 LS266 LT370 LU352 LV371 LY218 MA212 MC377 MD373 ME382 MF590 MG261 MH692 MK389 ML223 MM95 MN976 MO853 MP1 MQ596 MR222 MS1 MT356 MU230 MV960 MW265 MX52 MY60 MZ258 NA264 NC687 NE227 NF672 NG234 NI505 NL31 NO47 NP977 NR674 NU683 NZ64 OM968 PA507 PE51 PF689 PG675 PH63 PK92 PL48 PM508 PR1 PS970 PT351 PW680 PY595 QA974 RE262 RO40 RS381 RU7 RW250 SA966 SB677 SC248 SD249 SE46 SG65 SH290 SI386 SJ47 SK421 SL232 SM378 SN221 SO252 SR597 SS211 ST239 SV503 SX1 SY963 SZ268 TC1 TD235 TG228 TH66 TJ992 TK690 TL670 TM993 TN216 TO676 TR90 TT1 TV688 TW886 TZ255 UA380 UG256 US1 UY598 UZ998 VA39 VC1 VE58 VG1 VI1 VN84 VU678 WF681 WS685 XK383 YE967 YT262 ZA27 ZM260 ZW263 AQ672 BV47 GS500 HM672 PN64 TF262 UM1"
-  .split(" ").map(entry => [entry.slice(0, 2), entry.slice(2)]);
-const COUNTRY_FIELDS = ["country", "nationality", "document_country"];
-const regionNames = (() => {
-  try { return new Intl.DisplayNames([navigator.language, "en"], {type: "region"}); } catch (_) { return null; }
-})();
-const countryLabel = code => `${String.fromCodePoint(...[...code].map(c => 0x1f1a5 + c.charCodeAt(0)))} ${regionNames?.of(code) || code}`;
-// The code for what the person chose or typed: a list entry, a name or a code.
-function countryCode(text) {
-  const wanted = text.trim().toLowerCase();
-  if (!wanted) return "";
-  const found = CALLING_CODES.find(([code, calling]) => [code.toLowerCase(), countryLabel(code).toLowerCase(),
-    `${countryLabel(code)} +${calling}`.toLowerCase(), (regionNames?.of(code) || "").toLowerCase()].includes(wanted));
-  return found ? found[0] : null;
-}
-
-function setupRecordFields() {
-  const sorted = CALLING_CODES.map(([code, calling]) => [countryLabel(code), calling])
-    .sort((a, b) => a[0].slice(5).localeCompare(b[0].slice(5)));
-  document.getElementById("countries").replaceChildren(...sorted.map(([label]) => new Option(label, label)));
-  document.getElementById("phone-countries").replaceChildren(...sorted.map(([label, calling]) => new Option(`${label} +${calling}`, `${label} +${calling}`)));
-  // Day, month, year in that order: a date box follows the browser's locale
-  // and shows month first to many people.
-  const months = Array.from({length: 12}, (_, month) => new Date(2000, month, 1).toLocaleString(navigator.language, {month: "long"}));
-  for (const group of document.querySelectorAll(".date-parts")) {
-    const target = document.getElementById(group.dataset.date);
-    const part = (label, node) => { const wrap = document.createElement("label"); wrap.append(label, node); return wrap; };
-    const day = Object.assign(document.createElement("input"), {inputMode: "numeric", maxLength: 2, placeholder: "DD", autocomplete: "off"});
-    const month = document.createElement("select");
-    month.append(new Option("Month", ""), ...months.map((name, index) => new Option(name, String(index + 1))));
-    const year = Object.assign(document.createElement("input"), {inputMode: "numeric", maxLength: 4, placeholder: "YYYY", autocomplete: "off"});
-    const legend = document.createElement("span");
-    legend.textContent = group.dataset.label;
-    const prefix = group.dataset.date.replace("record-", "date-");
-    [day.id, month.id, year.id] = ["day", "month", "year"].map(name => `${prefix}-${name}`);
-    group.append(legend, part("Day", day), part("Month", month), part("Year", year));
-    const sync = () => {
-      const [d, m, y] = [day.value.trim(), month.value, year.value.trim()].map(Number);
-      const empty = !day.value.trim() && !month.value && !year.value.trim();
-      const date = new Date(Date.UTC(y, m - 1, d));
-      const valid = y >= 1900 && y <= 2200 && date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
-      target.value = valid ? date.toISOString().slice(0, 10) : "";
-      target.dataset.incomplete = !empty && !valid ? group.dataset.label : "";
-    };
-    for (const node of [day, month, year]) node.addEventListener("input", sync);
-  }
-}
-
 function cardFieldsInput(session) {
   const effect = session.review_manifest.card_effect;
   if (effect.kind === "save_record") {
     const record = {};
-    const block = effect.record_kind === "login" ? recordLogin : effect.record_kind === "item" ? recordItem : recordPerson;
-    for (const field of block.querySelectorAll("input,select")) {
+    for (const field of recordPerson.querySelectorAll("input,select")) {
       if (!field.id.startsWith("record-")) continue;
       if (!field.checkValidity()) { field.reportValidity(); throw new CardFieldError("Check the details."); }
-      if (field.dataset.incomplete) throw new CardFieldError(`${field.dataset.incomplete}: enter a real day, month and year, or clear all three.`);
       const key = field.id.slice("record-".length);
-      let value = key === "password" ? field.value : field.value.trim();
+      const value = field.value.trim();
       if (field.required && !value) {field.focus();throw new CardFieldError("Fill in the required fields.");}
-      if (COUNTRY_FIELDS.includes(key)) {
-        value = countryCode(value);
-        if (value === null) {field.focus();throw new CardFieldError("Choose the country from the list.");}
-      }
-      if (key === "phone" && value && !value.startsWith("+")) {
-        const picked = document.getElementById("phone-country");
-        const code = countryCode(picked.value);
-        if (!code) {picked.focus();throw new CardFieldError("Choose the country of the phone number, or start the number with +.");}
-        // Most countries drop a leading 0 after the country code; Italy and
-        // Côte d'Ivoire keep it.
-        if (value.startsWith("0") && !["IT", "SM", "VA", "CI"].includes(code)) {field.focus();throw new CardFieldError("Leave out the leading 0, or type the whole number starting with +.");}
-        value = `+${CALLING_CODES.find(entry => entry[0] === code)[1]} ${value}`;
-      }
-      // Signer refuses these after the passkey; say so before it.
       if (key === "phone" && value.length > 48) {field.focus();throw new CardFieldError("The phone number is too long.");}
-      if (key === "value" && (value.match(/[\p{L}\p{N}]/gu) || []).length < 6) {field.focus();throw new CardFieldError("Enter 6 letters or digits, or more.");}
       if (value) record[key] = value;
     }
-    const needs = (key, other, message) => {
-      if (record[key] && !record[other]) {document.getElementById(`record-${other}`).focus();throw new CardFieldError(message);}
-    };
-    needs("address_line2", "address_line1", "Enter the street and number, or clear the flat, floor or unit.");
-    needs("document_number", "document_kind", "Choose the document type, or clear the document number.");
     return {record};
   }
   const ids = session.review_manifest.card_effect.kind === "add" ? ["card-number", "card-expiry", "card-name"]
@@ -4515,20 +4410,13 @@ async function loadCeremony() {
   // approval is enabled, including a page first opened after its deadline.
   approve.disabled = false;
   setupCardFields();
-  setupRecordFields();
   cardFields.hidden = session.review_manifest?.card_effect?.kind !== "add";
   const recordEffect = session.review_manifest?.card_effect;
   recordFields.hidden = recordEffect?.kind !== "save_record";
-  recordLogin.hidden = recordEffect?.record_kind !== "login";
-  recordItem.hidden = recordEffect?.record_kind !== "item";
-  recordPerson.hidden = !recordLogin.hidden || !recordItem.hidden;
-  document.getElementById("record-legend").textContent = recordItem.hidden ? "Details to save" : "Item to save";
   const replaceNote = document.getElementById("record-replace-note");
   const existingRecord = session.review_manifest?.record;
   if (existingRecord) {
-    replaceNote.textContent = recordItem.hidden
-      ? `Replaces: ${existingRecord.label}. Blank optional fields are forgotten.`
-      : `Replaces: ${existingRecord.label}.`;
+    replaceNote.textContent = `Replaces: ${existingRecord.label}. Blank optional fields are forgotten.`;
     replaceNote.hidden = false;
   } else {
     replaceNote.textContent = "";
@@ -4838,20 +4726,20 @@ async function finishBrowserResult(session, result) {
   approve.disabled = true;
   if (session.ceremony_kind.startsWith("card_")) {
     const effect = session.review_manifest.card_effect;
-    statusNode.textContent = effect.kind === "manual_checkout" ? (effect.card_id ? "Private view authorized. No saved card was released." : "Bloom's browser is yours. Click Done there to hand it back.") : effect.kind === "site_checkout" ? "Approved. Bloom is placing the order with your saved payment method; the outcome is reported by the shop." : session.ceremony_kind === "card_checkout" ? "Approved. Checkout is continuing; the outcome is reported by the merchant." : session.ceremony_kind === "card_add" ? "Card saved. You can close this page." : "Card deleted. You can close this page.";
+    statusNode.textContent = effect.kind === "site_checkout" ? "Approved. Bloom is placing the order with your saved payment method; the outcome is reported by the shop." : session.ceremony_kind === "card_checkout" ? "Approved. Checkout is continuing; the outcome is reported by the merchant." : session.ceremony_kind === "card_add" ? "Card saved. You can close this page." : "Card deleted. You can close this page.";
     clearInterval(expiryTimer);
     if (effect.kind === "save_record") statusNode.textContent = "Saved privately. You can close this page.";
     if (effect.kind === "delete_record") statusNode.textContent = "Deleted. You can close this page.";
-    if (effect.kind === "fill_record") statusNode.textContent = session.review_manifest.record?.kind === "login" ? "Approved. Bloom is signing in. The agent never sees the password." : session.review_manifest.record?.kind === "item" ? "Approved. Bloom is typing this item. Bloom hides it from the agent's view of the page. No payment was approved." : effect.agent_visible ? "Approved. Bloom is filling these fields; the agent continues on the page. No payment was approved." : "Approved. Bloom is filling these fields privately. No payment was approved.";
+    if (effect.kind === "fill_record") statusNode.textContent = effect.agent_visible ? "Approved. Bloom is filling these fields; the agent continues on the page. No payment was approved." : "Approved. Bloom is filling these fields privately. No payment was approved.";
     cardFields.hidden = true;
     recordFields.hidden = true;
     cardCvcFields.hidden = true;
     approve.hidden = true;
     cancel.hidden = true;
-    // An agent-requested fill or sign-in has no private view to open.
-    const agentFill = effect.kind === "fill_record" && (effect.agent_visible || session.review_manifest.record?.kind === "login");
+    // An agent-requested fill has no private view to open.
+    const agentFill = effect.kind === "fill_record" && effect.agent_visible;
     if (result.challenge_url && !agentFill) {
-      const link = el("a", {href: result.challenge_url, target: "_blank", rel: "noopener noreferrer", class: "primary-link"}, effect.kind === "manual_checkout" && !effect.card_id ? "Open Bloom's browser" : "Open private checkout view");
+      const link = el("a", {href: result.challenge_url, target: "_blank", rel: "noopener noreferrer", class: "primary-link"}, "Open private checkout view");
       reviewNode.append(el("p", {}, link));
       window.open(result.challenge_url, "_blank", "noopener,noreferrer");
       // Popup blockers need a retry link. Retain this capability for at most
