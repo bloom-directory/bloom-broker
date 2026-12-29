@@ -61,7 +61,7 @@ bloom-relay-admin-client.workspace = true
 # The socket-activation regression hands a real descriptor to a child process
 # between fork and exec, which needs dup2/fcntl directly.
 libc = "0.2"
-bloom-signer = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "9f900ddbc73685e54929d1de876015970d88772f" }
+bloom-signer = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "cdb4d238631d3fa93dc233e638296d9a22f45491" }
 bloom-signer-vectors.workspace = true
 futures = "0.3"
 http-body-util = "0.1"
