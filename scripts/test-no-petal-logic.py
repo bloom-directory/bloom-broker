@@ -27,7 +27,7 @@ LITERALS = re.compile(r'r(#{0,32})".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'|
 
 def source_path(path):
     p = pathlib.PurePosixPath(path)
-    return p.parts[0] == 'crates' and p.suffix in {'.rs', '.js', '.html', '.css'} and not {'tests', 'fixtures'} & set(p.parts) and not p.name.endswith('_tests.rs')
+    return p.parts[0] == 'crates' and p.suffix in {'.rs', '.js', '.html', '.css'} and not {'tests', 'fixtures'} & set(p.parts) and not p.name.endswith('_tests.rs') and p.name != 'tests.rs'
 
 
 def without_rust_tests(source):
