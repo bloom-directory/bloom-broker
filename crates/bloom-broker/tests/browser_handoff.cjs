@@ -49,12 +49,40 @@ renderCardReview(session);
 now += 121000;
 tick();
 assert.equal(nodes.approve.disabled, true);
-assert.match(nodes.status.textContent, /expired|fresh link/i);
+assert.match(nodes.status.textContent, /expired/i);
 // Loading an already expired request must not create a timer or an active action.
 tick = null;
 renderCardReview({...session, expires_at_ms: now - 1});
 assert.equal(tick, null);
 assert.equal(nodes.approve.disabled, true);
+// Saved record review: save_record and fill_record (with and without document_number).
+renderCardReview({ceremony_kind: "card_add", expires_at_ms: now + 120000,
+  review_manifest: {card_effect: {kind: "save_record", label: "Primary contact"}}});
+assert.equal(nodes["page-title"].textContent, "Save your details");
+assert.equal(nodes.approve.textContent, "Save with passkey");
+assert.match(nodes["page-lede"].textContent, /privately/);
+renderCardReview({ceremony_kind: "card_checkout", expires_at_ms: now + 120000,
+  review_manifest: {record: {label: "Primary contact"}, card_effect: {
+    kind: "fill_record", record_id: "r1", agent_visible: true,
+    scope: {origin: "https://example.com", frame_origins: ["https://example.com"], fields: ["given_name", "email"]}}}});
+assert.equal(nodes["page-title"].textContent, "Fill your details");
+assert.match(nodes["page-lede"].textContent, /saved non-document contact details/);
+assert(!nodes["page-lede"].textContent.includes("document number"));
+renderCardReview({ceremony_kind: "card_checkout", expires_at_ms: now + 120000,
+  review_manifest: {record: {label: "Primary contact"}, card_effect: {
+    kind: "fill_record", record_id: "r1", agent_visible: true,
+    scope: {origin: "https://example.com", frame_origins: ["https://example.com"], fields: ["given_name", "document_number"]}}}});
+assert(!nodes["page-lede"].textContent.includes("non-document"));
+assert.match(nodes["page-lede"].textContent, /except the document number/);
+// Checkout without a screenshot shows a missing-screenshot notice.
+approvalTerminal = false;
+globalThis.fetch = async () => ({ok: false});
+renderCardReview({...session, expires_at_ms: now + 120000});
+{
+  const missing = nodes.review.children.find(child => child?.className === "order-preview-missing");
+  assert(missing, "expected missing-screenshot notice element");
+  assert.match(missing.children.join(""), /No screenshot/i);
+}
 (async () => {
   approvalTerminal = false;
   let made = 0;

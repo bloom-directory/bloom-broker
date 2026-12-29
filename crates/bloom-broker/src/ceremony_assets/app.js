@@ -1462,7 +1462,7 @@ function renderCardReview(session) {
     const hidesNumber = filling && effect.scope.fields.includes("document_number");
     const visible = filling && effect.agent_visible;
     const [title, lede, button] = saving ? ["Save your details", "Enter details once, privately. Agents can see the label and which fields are saved, but not their values.", "Save with passkey"]
-      : visible ? ["Fill your details", "Bloom unlocks these saved non-document contact details for this 8-hour browser session and fills them on this website. After this, the agent can read these details on the page" + (hidesNumber ? ", except the document number; Bloom hides it from the agent's view of the page" : "") + ". This does not authorize payment.", "Fill with passkey"]
+      : visible ? ["Fill your details", "Bloom unlocks these " + (hidesNumber ? "saved details" : "saved non-document contact details") + " for this 8-hour browser session and fills them on this website. After this, the agent can read these details on the page" + (hidesNumber ? ", except the document number; Bloom hides it from the agent's view of the page" : "") + ". This does not authorize payment.", "Fill with passkey"]
       : filling ? ["Autofill details", "Share only these saved fields with this website. This does not authorize payment.", "Autofill with passkey"]
       : ["Delete saved details", "Remove these saved details from Bloom. Existing bookings and accounts are unaffected.", "Delete with passkey"];
     document.getElementById("page-title").textContent = title;
@@ -1537,15 +1537,16 @@ function renderCardReview(session) {
       fact("Payment", "Your saved payment method at this shop");
     } else fact("Payment frames", (payment.payment_frame_origins || []).join(", ") || "Main document");
     fact("Total", "Check the screenshot below before approving.");
-    const {entered, preview} = attachOrderPreview({
+    const {entered, preview, missingPreview} = attachOrderPreview({
       caption: "Merchant's page as Bloom saw it. Check the items, total, and delivery details.",
+      missingNotice: "No screenshot of the merchant's checkout page is available. Do not approve unless you have verified the total elsewhere.",
       fieldsHeading: "Details entered on the merchant's page",
       fieldsNote: "Read from the page as it will be submitted. Card number and security code are not shown.",
     });
     const warning = manifest.recent_attempt_warning
       ? [el("p", {class: "form-error", role: "alert"}, manifest.recent_attempt_warning)]
       : [];
-    reviewNode.replaceChildren(...warning, facts, entered, preview, el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description), el("p", {}, "Bloom reports the merchant's page after submitting; it does not verify your bank charge."));
+    reviewNode.replaceChildren(...warning, facts, entered, preview, ...(missingPreview ? [missingPreview] : []), el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description), el("p", {}, "Bloom reports the merchant's page after submitting; it does not verify your bank charge."));
   } else reviewNode.replaceChildren(facts);
   const expiry = el("p", {class: "expiry"});
   reviewNode.append(expiry);
