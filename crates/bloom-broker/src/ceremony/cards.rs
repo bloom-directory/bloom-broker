@@ -251,15 +251,12 @@ pub enum CheckoutIntakeRequest {
     RecordInfo {
         record_id: Token,
     },
-    /// Fill a saved record into the page Checkout bound in `scope`.
+    /// Unlock saved record fields for this browser session.
     Record {
         operation_id: OperationId,
         record_id: Token,
-        scope: bloom_signer_api::FillScope,
+        fields: Vec<bloom_signer_api::RecordField>,
         recipient_key: Base64UrlBytes,
-        /// The agent may read the filled values on the page afterwards.
-        #[serde(default)]
-        agent_visible: bool,
         #[serde(default)]
         agent_description: String,
         challenge_url: String,
@@ -495,18 +492,16 @@ impl CeremonyBroker {
             CheckoutIntakeRequest::Record {
                 operation_id,
                 record_id,
-                scope,
+                fields,
                 recipient_key,
-                agent_visible,
                 agent_description,
                 challenge_url,
             } => self.prepare_checkout_channel(
                 operation_id,
                 CardEffect::FillRecord {
                     record_id,
-                    scope,
+                    fields,
                     recipient_key,
-                    agent_visible,
                     agent_description,
                 },
                 challenge_url,

@@ -5,22 +5,9 @@ use bloom_signer_api as south;
 pub(crate) fn record(value: south::RecordPublic) -> north::RecordPublic {
     north::RecordPublic {
         record_id: value.record_id,
-        kind: kind(value.kind),
         label: value.label,
         fields: value.fields.into_iter().map(field).collect(),
         revision: value.revision,
-    }
-}
-
-pub(crate) fn kind(value: south::RecordKind) -> north::RecordKind {
-    match value {
-        south::RecordKind::Person => north::RecordKind::Person,
-    }
-}
-
-pub(crate) fn kind_to_signer(value: north::RecordKind) -> south::RecordKind {
-    match value {
-        north::RecordKind::Person => south::RecordKind::Person,
     }
 }
 
@@ -78,7 +65,6 @@ mod tests {
     fn projections_preserve_every_wire_field() {
         let record = south::RecordPublic {
             record_id: south::Token::new("test").unwrap(),
-            kind: south::RecordKind::Person,
             label: "Test".into(),
             fields: vec![
                 south::RecordField::GivenName,
