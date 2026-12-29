@@ -1463,7 +1463,7 @@ function renderCardReview(session) {
     const hidesNumber = filling && effect.scope.fields.includes("document_number");
     const visible = filling && effect.agent_visible;
     const [title, lede, button] = saving ? ["Save your details", "Enter details once, privately. Agents can see the label and which fields are saved, but not their values.", "Save with passkey"]
-      : visible ? ["Fill your details", "Bloom unlocks these saved non-document contact details for this 8-hour browser session and fills them on this website. After this, the agent can read these details on the page" + (hidesNumber ? ", except the document number; Bloom hides it from the agent's view of the page" : "") + ". This does not authorize payment.", "Fill with passkey"]
+      : visible ? ["Fill your details", "Bloom unlocks these " + (hidesNumber ? "saved details" : "saved non-document contact details") + " for this 8-hour browser session and fills them on this website. After this, the agent can read these details on the page" + (hidesNumber ? ", except the document number; Bloom hides it from the agent's view of the page" : "") + ". This does not authorize payment.", "Fill with passkey"]
       : filling ? ["Autofill details", "Share only these saved fields with this website. This does not authorize payment.", "Autofill with passkey"]
       : ["Delete saved details", "Remove these saved details from Bloom. Existing bookings and accounts are unaffected.", "Delete with passkey"];
     document.getElementById("page-title").textContent = title;
