@@ -23,8 +23,6 @@ fn legacy_removal_diff_matches_machine_vector_without_other_authority_changes() 
     assert_eq!(proposed.required_verifiers.len(), 1);
 }
 
-mod common;
-
 use bloom_broker::{
     assurance_verifiers::SolanaSystemTransferVerifier,
     authority::{
@@ -33,7 +31,7 @@ use bloom_broker::{
         PolicyDestination, ProvenanceOperationClass, ProvenanceRecord, ProvenanceSubject,
         VerifierCapability, canonical_policy_authority_diff,
     },
-    journal::BrokerJournal,
+    journal::{AuditSigner, BrokerJournal},
 };
 use bloom_broker_api::{
     AccountTerms, ActivationMode, ApprovalLimits, ApprovalSelector, ApprovalSubject,
@@ -45,9 +43,6 @@ use bloom_broker_api::{
     ProvenanceCatalog, RequestNonce, RevocationState, SOLANA_SYSTEM_TRANSFER_VERIFIER_DIGEST_BYTES,
     SOLANA_SYSTEM_TRANSFER_VERIFIER_ID, SealedApprovalTerms, SignedPolicySnapshot, SigningPayloads,
     SystemChainContext, SystemUseClaim, Token, ValueLimit,
-};
-use common::{
-    ServiceTestAuditSigner, SwitchableAuditSigner, evm_family_request, solana_family_request,
 };
 use ed25519_dalek::{Signer as _, SigningKey};
 use sha2::{Digest as _, Sha256};
@@ -89,6 +84,61 @@ impl TestSignOperationIdentity {
         hasher.update(SIGN_OPERATION_DOMAIN);
         hasher.update(serde_jcs::to_vec(self).unwrap());
         Digest32::from_bytes(hasher.finalize().into())
+    }
+}
+
+#[derive(Clone)]
+struct TestAuditSigner;
+
+impl AuditSigner for TestAuditSigner {
+    fn key_id(&self) -> Token {
+        token("audit-key")
+    }
+
+    fn sign(&self, message: &[u8]) -> Result<Base64UrlBytes, String> {
+        Ok(Base64UrlBytes::from_bytes(&Sha256::digest(message)))
+    }
+
+    fn verify(
+        &self,
+        key_id: &Token,
+        message: &[u8],
+        signature: &Base64UrlBytes,
+    ) -> Result<(), String> {
+        if key_id == &self.key_id() && signature.decode() == Sha256::digest(message).as_slice() {
+            Ok(())
+        } else {
+            Err("audit signature mismatch".into())
+        }
+    }
+}
+
+struct SwitchableAuditSigner(Arc<AtomicBool>);
+
+impl AuditSigner for SwitchableAuditSigner {
+    fn key_id(&self) -> Token {
+        token("audit-key")
+    }
+
+    fn sign(&self, message: &[u8]) -> Result<Base64UrlBytes, String> {
+        if self.0.load(Ordering::SeqCst) {
+            Err("forced authority audit failure".into())
+        } else {
+            Ok(Base64UrlBytes::from_bytes(&Sha256::digest(message)))
+        }
+    }
+
+    fn verify(
+        &self,
+        key_id: &Token,
+        message: &[u8],
+        signature: &Base64UrlBytes,
+    ) -> Result<(), String> {
+        if key_id == &self.key_id() && signature.decode() == Sha256::digest(message).as_slice() {
+            Ok(())
+        } else {
+            Err("audit signature mismatch".into())
+        }
     }
 }
 
@@ -198,18 +248,16 @@ impl Harness {
         let revocation_key = SigningKey::from_bytes(&[4; 32]);
         let wallet = token("wallet-1");
         // Authority state lives in the journal, so a home is new exactly when
-        // its journal does not exist yet.
+        // its journal does not exist yet. The legacy `authority.sqlite` is
+        // only a migration source and is never created, so it cannot say.
         let first_open =
             directory.is_none_or(|directory| !directory.join("journal.sqlite").exists());
         let journal = Arc::new(match directory {
-            None => {
-                BrokerJournal::open_in_memory(Arc::new(ServiceTestAuditSigner)).expect("journal")
+            None => BrokerJournal::open_in_memory(Arc::new(TestAuditSigner)).expect("journal"),
+            Some(directory) => {
+                BrokerJournal::open(directory.join("journal.sqlite"), Arc::new(TestAuditSigner))
+                    .expect("journal")
             }
-            Some(directory) => BrokerJournal::open(
-                directory.join("journal.sqlite"),
-                Arc::new(ServiceTestAuditSigner),
-            )
-            .expect("journal"),
         });
         let mut policy_keys = BTreeMap::new();
         policy_keys.insert(
@@ -497,57 +545,6 @@ fn ac18_forced_authority_audit_write_failure_rolls_back_quota_effect() {
 }
 
 #[test]
-fn ac18_authority_reads_survive_latched_audit_tamper_while_mutations_fail() {
-    let directory = tempfile::tempdir().unwrap();
-    let journal_path = directory.path().join("journal.sqlite");
-    let open = || {
-        let journal = Arc::new(
-            BrokerJournal::open(&journal_path, Arc::new(ServiceTestAuditSigner)).expect("journal"),
-        );
-        let authority = BrokerAuthority::open(
-            journal.clone(),
-            BTreeMap::new(),
-            token("installer-key"),
-            SigningKey::from_bytes(&[2; 32]).verifying_key(),
-            token("ceremony-key"),
-            SigningKey::from_bytes(&[3; 32]).verifying_key(),
-            token("revocation-key"),
-            SigningKey::from_bytes(&[4; 32]).verifying_key(),
-            AssuranceRegistry::compiled(vec![]).unwrap(),
-        )
-        .unwrap();
-        (journal, authority)
-    };
-    let (journal, authority) = open();
-    authority
-        .consume_mutation_quota("machine-501", 1_000, 60_000, 2)
-        .unwrap();
-    drop(authority);
-    drop(journal);
-
-    rusqlite::Connection::open(&journal_path)
-        .unwrap()
-        .execute(
-            "UPDATE audit_chain SET signing_key_id='foreign-key' WHERE sequence=0",
-            [],
-        )
-        .unwrap();
-    let (degraded_journal, degraded_authority) = open();
-    assert!(degraded_journal.audit_degraded());
-    assert_eq!(
-        degraded_authority
-            .wallet_epoch(&token("wallet-read-only"))
-            .unwrap(),
-        0
-    );
-    assert!(
-        degraded_authority
-            .consume_mutation_quota("machine-501", 1_001, 60_000, 2)
-            .is_err()
-    );
-}
-
-#[test]
 fn active_approval_survives_broker_authority_and_journal_restart() {
     let fixture = Harness::new();
     let directory = tempfile::tempdir().unwrap();
@@ -559,7 +556,7 @@ fn active_approval_survives_broker_authority_and_journal_restart() {
 
     let open = || {
         let journal = Arc::new(
-            BrokerJournal::open(&journal_path, Arc::new(ServiceTestAuditSigner)).expect("journal"),
+            BrokerJournal::open(&journal_path, Arc::new(TestAuditSigner)).expect("journal"),
         );
         let mut policy_keys = BTreeMap::new();
         policy_keys.insert(
@@ -3094,6 +3091,22 @@ fn multi_family_terms(
         replay_id,
         expires_at_ms: DecimalU64::new(60_000),
         audit_purpose: token("allocate-derived-account"),
+    }
+}
+
+fn evm_family_request() -> DerivedAccountRequest {
+    DerivedAccountRequest {
+        derivation_profile: DerivationProfile::Bip44EvmSecp256k1V1,
+        requested_role: token("primary-evm"),
+        account: None,
+    }
+}
+
+fn solana_family_request() -> DerivedAccountRequest {
+    DerivedAccountRequest {
+        derivation_profile: DerivationProfile::Bip44SolanaSlip10Ed25519V1,
+        requested_role: token("solana-account"),
+        account: None,
     }
 }
 

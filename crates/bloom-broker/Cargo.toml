@@ -39,6 +39,7 @@ rustls.workspace = true
 uuid.workspace = true
 instant-acme.workspace = true
 libc = "0.2"
+futures-util.workspace = true
 x509-parser.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
@@ -59,7 +60,7 @@ bloom-relay-admin-client.workspace = true
 # The socket-activation regression hands a real descriptor to a child process
 # between fork and exec, which needs dup2/fcntl directly.
 libc = "0.2"
-bloom-signer = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "10add8591936bbfee1af88a4d765cf7b6f81965e" }
+bloom-signer = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "4e2a80d1e444adb7cce6c0ce083e3fcafed3fae9" }
 bloom-signer-vectors.workspace = true
 futures = "0.3"
 http-body-util = "0.1"

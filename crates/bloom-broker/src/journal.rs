@@ -1617,7 +1617,18 @@ impl BrokerJournal {
         approval_id: &Digest32,
         operation_id: &OperationId,
     ) -> Result<Option<ReservationState>, JournalError> {
-        reservation_state_by_id(&*self.lock()?, approval_id, operation_id)
+        let connection = self.lock()?;
+        let value: Option<String> = connection
+            .query_row(
+                "SELECT state FROM reservations
+                 WHERE approval_id = ?1 AND operation_id = ?2",
+                params![approval_id.as_str(), operation_id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        value
+            .map(|value| parse_reservation_state(&value))
+            .transpose()
     }
 
     pub fn reservation_signature_count(
@@ -2873,8 +2884,7 @@ fn log_self_checkpoint_decision(decision: &CheckpointDecision, mutations_disable
     );
 }
 
-/// Stable log name for a checkpoint decision outcome.
-pub fn checkpoint_outcome(outcome: CheckpointDecisionOutcome) -> &'static str {
+fn checkpoint_outcome(outcome: CheckpointDecisionOutcome) -> &'static str {
     match outcome {
         CheckpointDecisionOutcome::Appended => "appended",
         CheckpointDecisionOutcome::AlreadyPresent => "already_present",
@@ -3030,15 +3040,24 @@ fn reservation_state(
     transaction: &Transaction<'_>,
     request: &ReservationRequest,
 ) -> Result<Option<ReservationState>, JournalError> {
-    reservation_state_by_id(transaction, &request.approval_id, &request.operation_id)
+    let value: Option<String> = transaction
+        .query_row(
+            "SELECT state FROM reservations WHERE approval_id = ?1 AND operation_id = ?2",
+            params![request.approval_id.as_str(), request.operation_id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    value
+        .map(|value| parse_reservation_state(&value))
+        .transpose()
 }
 
 fn reservation_state_by_id(
-    connection: &Connection,
+    transaction: &Transaction<'_>,
     approval_id: &Digest32,
     operation_id: &OperationId,
 ) -> Result<Option<ReservationState>, JournalError> {
-    let value: Option<String> = connection
+    let value: Option<String> = transaction
         .query_row(
             "SELECT state FROM reservations WHERE approval_id = ?1 AND operation_id = ?2",
             params![approval_id.as_str(), operation_id.as_str()],

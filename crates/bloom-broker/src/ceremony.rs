@@ -337,6 +337,19 @@ impl CeremonyLimits {
     pub fn maximum_anonymous_registrations(&self) -> usize {
         self.maximum_anonymous_registrations
     }
+
+    /// The four effective values, and nothing else. Safe to log: none of them
+    /// identifies a wallet, and none of them is secret.
+    pub fn effective_summary(&self) -> String {
+        format!(
+            "maximum_concurrent_sessions={} creation_window_ms={} \
+             maximum_creations_per_wallet={} maximum_anonymous_registrations={}",
+            self.maximum_concurrent_sessions,
+            self.creation_window_ms,
+            self.maximum_creations_per_wallet,
+            self.maximum_anonymous_registrations,
+        )
+    }
 }
 
 fn bounded(field: &str, value: u64, ceiling: u64) -> Result<(), ProtocolError> {
@@ -358,24 +371,13 @@ fn bounded(field: &str, value: u64, ceiling: u64) -> Result<(), ProtocolError> {
 }
 
 const SHELL_HTML: &str = include_str!("ceremony_assets/index.html");
-macro_rules! app_js {
-    ($($preview:expr)?) => {
-        concat!(
-            "const REVIEWED_ENSO_ROUTER = ",
-            include_str!("../../bloom-evm-clear-signing/catalogs/enso/router-v2.json"),
-            ";\n",
-            include_str!("ceremony_assets/token-artwork.js"),
-            $($preview,)?
-            include_str!("ceremony_assets/app.js")
-        )
-    };
-}
-/// The page script. Design-preview fixtures ship only with the developer
-/// harness, the one build that routes `/preview`.
-#[cfg(not(feature = "triad-dev-harness"))]
-const APP_JS: &str = app_js!();
-#[cfg(feature = "triad-dev-harness")]
-const APP_JS: &str = app_js!(include_str!("ceremony_assets/preview.js"));
+const APP_JS: &str = concat!(
+    "const REVIEWED_ENSO_ROUTER = ",
+    include_str!("../../bloom-evm-clear-signing/catalogs/enso/router-v2.json"),
+    ";\n",
+    include_str!("ceremony_assets/token-artwork.js"),
+    include_str!("ceremony_assets/app.js")
+);
 const STYLE_CSS: &str = include_str!("ceremony_assets/style.css");
 const BLOOM_PRIMARY_SVG: &str = include_str!("ceremony_assets/bloom-primary.svg");
 const SOLANA_NETWORK_SVG: &str = include_str!("ceremony_assets/networks/solana.svg");
@@ -1448,6 +1450,10 @@ impl CeremonyBroker {
     /// The instance ceremony endpoint (port, addrs, Host, origin, URLs).
     pub fn endpoint(&self) -> CeremonyEndpoint {
         self.inner.endpoint
+    }
+
+    pub fn ceremony_session_url(&self, token: &Base64UrlBytes) -> String {
+        self.inner.endpoint.session_url(token)
     }
 
     fn from_parts(
@@ -3135,6 +3141,12 @@ impl CeremonyBroker {
         Ok(listener)
     }
 
+    /// Exclusively acquire both canonical loopback sockets. There is
+    /// deliberately no fallback address or port.
+    pub fn bind_canonical_loopback() -> Result<(StdTcpListener, StdTcpListener), ProtocolError> {
+        Self::bind_canonical_loopback_for(CeremonyEndpoint::default())
+    }
+
     /// Exclusively acquire both loopback sockets for `endpoint`. There is
     /// deliberately no fallback address or port.
     pub fn bind_canonical_loopback_for(
@@ -3161,6 +3173,17 @@ impl CeremonyBroker {
             )
         })?;
         Ok(listener)
+    }
+
+    /// Bind and serve both configured loopback listeners until `shutdown`
+    /// resolves. macOS-only.
+    pub async fn serve_canonical_loopback_until<F>(self, shutdown: F) -> Result<(), ProtocolError>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let endpoint = self.inner.endpoint;
+        let (v4, v6) = Self::bind_canonical_loopback_for(endpoint)?;
+        self.serve_loopback_listeners_until(v4, v6, shutdown).await
     }
 
     /// Serve an already-acquired pair of configured loopback listeners until
@@ -4131,59 +4154,64 @@ async fn preview_tokens(State(broker): State<CeremonyBroker>, headers: HeaderMap
     Json(bloom_broker_api::known_tokens()).into_response()
 }
 
-/// A static ceremony asset, served only to the expected host.
-fn served_asset(
-    broker: &CeremonyBroker,
-    headers: &HeaderMap,
-    content_type: &'static str,
-    body: impl IntoResponse,
-) -> Response {
-    if broker.validate_served_host(headers).is_err() {
+async fn app_js(State(broker): State<CeremonyBroker>, headers: HeaderMap) -> Response {
+    if broker.validate_served_host(&headers).is_err() {
         return StatusCode::FORBIDDEN.into_response();
     }
-    ([(header::CONTENT_TYPE, content_type)], body).into_response()
-}
-
-async fn app_js(State(broker): State<CeremonyBroker>, headers: HeaderMap) -> Response {
-    served_asset(
-        &broker,
-        &headers,
-        "application/javascript; charset=utf-8",
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
         APP_JS,
     )
+        .into_response()
 }
 
 async fn style_css(State(broker): State<CeremonyBroker>, headers: HeaderMap) -> Response {
-    served_asset(&broker, &headers, "text/css; charset=utf-8", STYLE_CSS)
+    if broker.validate_served_host(&headers).is_err() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    (
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        STYLE_CSS,
+    )
+        .into_response()
 }
 
 /// The owner's theme, or nothing. An absent theme is an empty stylesheet
 /// rather than a 404, so the default page never reports a missing asset.
 async fn theme_css(State(broker): State<CeremonyBroker>, headers: HeaderMap) -> Response {
-    served_asset(
-        &broker,
-        &headers,
-        "text/css; charset=utf-8",
+    if broker.validate_served_host(&headers).is_err() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    (
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
         OWNER_THEME_CSS.get().cloned().unwrap_or_default(),
     )
+        .into_response()
 }
 
 async fn bloom_primary_svg(State(broker): State<CeremonyBroker>, headers: HeaderMap) -> Response {
-    served_asset(
-        &broker,
-        &headers,
-        "image/svg+xml; charset=utf-8",
+    if broker.validate_served_host(&headers).is_err() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    (
+        [(header::CONTENT_TYPE, "image/svg+xml; charset=utf-8")],
         BLOOM_PRIMARY_SVG,
     )
+        .into_response()
 }
 
 async fn solana_network_svg(State(broker): State<CeremonyBroker>, headers: HeaderMap) -> Response {
-    served_asset(
-        &broker,
-        &headers,
-        "image/svg+xml; charset=utf-8",
+    if broker.validate_served_host(&headers).is_err() {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    (
+        [(header::CONTENT_TYPE, "image/svg+xml; charset=utf-8")],
         SOLANA_NETWORK_SVG,
     )
+        .into_response()
 }
 
 async fn token_image(
@@ -4527,36 +4555,23 @@ async fn read_result(
         .unwrap_or_else(|| StatusCode::CONFLICT.into_response())
 }
 
-/// Authorize the browser for `ceremony_id`, then run one cross-surface step:
-/// 403 when unauthorized, the step's JSON on success, 409 with its error.
-fn cross_surface_step(
-    broker: &CeremonyBroker,
-    ceremony_id: &str,
-    headers: &HeaderMap,
-    mutating: bool,
-    step: impl FnOnce(&CeremonyBroker, u64) -> Result<serde_json::Value, ProtocolError>,
-) -> Response {
-    if broker
-        .authorize_browser(ceremony_id, headers, mutating)
-        .is_err()
-    {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    match step(broker, unix_time_ms()) {
-        Ok(value) => Json(value).into_response(),
-        Err(error) => (StatusCode::CONFLICT, Json(error)).into_response(),
-    }
-}
-
 async fn cross_surface_pair(
     State(broker): State<CeremonyBroker>,
     Path(ceremony_id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<CrossPairBody>,
 ) -> Response {
-    cross_surface_step(&broker, &ceremony_id, &headers, true, |broker, now| {
-        broker.pair_cross_surface(&ceremony_id, body, now)
-    })
+    if broker
+        .authorize_browser(&ceremony_id, &headers, true)
+        .is_err()
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let result = broker.pair_cross_surface(&ceremony_id, body, unix_time_ms());
+    match result {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => (StatusCode::CONFLICT, Json(error)).into_response(),
+    }
 }
 
 async fn cross_surface_authorize(
@@ -4565,9 +4580,16 @@ async fn cross_surface_authorize(
     headers: HeaderMap,
     Json(body): Json<CrossAuthorizeBody>,
 ) -> Response {
-    cross_surface_step(&broker, &ceremony_id, &headers, true, |broker, now| {
-        broker.authorize_cross_surface(&ceremony_id, body, now)
-    })
+    if broker
+        .authorize_browser(&ceremony_id, &headers, true)
+        .is_err()
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match broker.authorize_cross_surface(&ceremony_id, body, unix_time_ms()) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => (StatusCode::CONFLICT, Json(error)).into_response(),
+    }
 }
 
 async fn cross_surface_handoff(
@@ -4575,9 +4597,16 @@ async fn cross_surface_handoff(
     Path(ceremony_id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    cross_surface_step(&broker, &ceremony_id, &headers, false, |broker, now| {
-        broker.cross_surface_handoff(&ceremony_id, now)
-    })
+    if broker
+        .authorize_browser(&ceremony_id, &headers, false)
+        .is_err()
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match broker.cross_surface_handoff(&ceremony_id, unix_time_ms()) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => (StatusCode::CONFLICT, Json(error)).into_response(),
+    }
 }
 
 async fn cross_surface_finish(
@@ -4586,9 +4615,16 @@ async fn cross_surface_finish(
     headers: HeaderMap,
     Json(body): Json<CrossFinishBody>,
 ) -> Response {
-    cross_surface_step(&broker, &ceremony_id, &headers, true, |broker, now| {
-        broker.finish_cross_surface(&ceremony_id, body, now)
-    })
+    if broker
+        .authorize_browser(&ceremony_id, &headers, true)
+        .is_err()
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match broker.finish_cross_surface(&ceremony_id, body, unix_time_ms()) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => (StatusCode::CONFLICT, Json(error)).into_response(),
+    }
 }
 
 async fn cross_surface_already_registered(
@@ -4597,9 +4633,16 @@ async fn cross_surface_already_registered(
     headers: HeaderMap,
     Json(body): Json<CrossAlreadyRegisteredBody>,
 ) -> Response {
-    cross_surface_step(&broker, &ceremony_id, &headers, true, |broker, now| {
-        broker.already_registered_cross_surface(&ceremony_id, body, now)
-    })
+    if broker
+        .authorize_browser(&ceremony_id, &headers, true)
+        .is_err()
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match broker.already_registered_cross_surface(&ceremony_id, body, unix_time_ms()) {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => (StatusCode::CONFLICT, Json(error)).into_response(),
+    }
 }
 
 async fn acknowledge_result(
