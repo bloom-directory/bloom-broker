@@ -39,8 +39,6 @@ pub(crate) fn prepare_to_signer(
         expected_input_class: value.expected_input_class,
         browser_output_recipient_key: value.browser_output_recipient_key,
         petal_key_scope: value.petal_key_scope.map(petal_scope_to_signer),
-        // Retired wire field kept as null for request-digest compatibility;
-        // drop on the next breaking protocol bump.
         wallet_seed_profile: value
             .wallet_seed_profile
             .as_ref()
