@@ -549,13 +549,13 @@ impl CustodyPrepareRequest {
     }
 }
 
-/// The family request list contains one or two unique profiles and no pinned
-/// account. Signer chooses the one number every family shares.
+/// The family request list contains one to all supported unique profiles and
+/// no pinned account. Signer chooses the one number every family shares.
 fn validate_derivation_requests(requests: &[DerivedAccountRequest]) -> Result<(), ProtocolError> {
-    if requests.is_empty() || requests.len() > 2 {
+    if requests.is_empty() || requests.len() > crate::DerivationProfile::ALL.len() {
         return Err(ProtocolError::new(
             ProtocolErrorCode::MalformedFrame,
-            "account allocation requires one or two derivation requests",
+            "account allocation requires between one and all supported derivation requests",
         ));
     }
     let mut profiles = std::collections::HashSet::new();
@@ -594,8 +594,9 @@ pub struct AccountTerms {
     pub seed_profile: WalletSeedProfile,
     /// Allocation only: the committed family derivation requests. The
     /// global `path_template`, `key_spec` and `allowed_crypto_suites` describe
-    /// the EVM family when one is requested, otherwise the Solana family;
-    /// every listed family's frozen shape follows from its profile.
+    /// the EVM family when one is requested, otherwise the first requested
+    /// family (Solana or Bitcoin); every listed family's frozen shape follows
+    /// from its profile.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub derivations: Vec<DerivedAccountRequest>,
     /// Retirement only: fingerprint of the child being retired. `None` for
@@ -643,7 +644,8 @@ impl AccountTerms {
         if !several.is_empty() {
             validate_derivation_requests(several)?;
             // The reviewed global shape is the EVM family's when the request
-            // includes one, otherwise the one Solana family's.
+            // includes one, otherwise the first requested family's (Solana or
+            // Bitcoin).
             let anchor = several
                 .iter()
                 .find(|request| {
