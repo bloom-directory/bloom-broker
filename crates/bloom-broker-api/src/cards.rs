@@ -8,16 +8,10 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct RecordPublic {
     pub record_id: Token,
-    pub kind: RecordKind,
     pub label: String,
     pub fields: Vec<RecordField>,
     /// Random token regenerated on every save so callers detect replacement.
     pub revision: String,
-}
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RecordKind {
-    Person,
 }
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,7 +39,6 @@ pub enum RecordField {
 pub struct RecordSaveRequest {
     pub operation_id: OperationId,
     pub record_id: Token,
-    pub kind: RecordKind,
     pub label: String,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

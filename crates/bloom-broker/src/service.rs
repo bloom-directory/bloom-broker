@@ -235,7 +235,6 @@ impl BrokerRpcService {
                 request.operation_id,
                 bloom_signer_api::CardEffect::SaveRecord {
                     record_id: request.record_id,
-                    record_kind: translate_cards::kind_to_signer(request.kind),
                     label: request.label,
                 },
                 self.clock.now_ms(false)?,

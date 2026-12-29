@@ -63,15 +63,14 @@ assert.equal(nodes.approve.textContent, "Save with passkey");
 assert.match(nodes["page-lede"].textContent, /privately/);
 renderCardReview({ceremony_kind: "card_checkout", expires_at_ms: now + 120000,
   review_manifest: {record: {label: "Primary contact"}, card_effect: {
-    kind: "fill_record", record_id: "r1", agent_visible: true,
-    scope: {origin: "https://example.com", frame_origins: ["https://example.com"], fields: ["given_name", "email"]}}}});
-assert.equal(nodes["page-title"].textContent, "Fill your details");
+    kind: "fill_record", record_id: "r1", fields: ["given_name", "email"]}}});
+assert.equal(nodes["page-title"].textContent, "Unlock your details");
+assert.equal(nodes.approve.textContent, "Unlock with passkey");
 assert.match(nodes["page-lede"].textContent, /saved non-document contact details/);
 assert(!nodes["page-lede"].textContent.includes("document number"));
 renderCardReview({ceremony_kind: "card_checkout", expires_at_ms: now + 120000,
   review_manifest: {record: {label: "Primary contact"}, card_effect: {
-    kind: "fill_record", record_id: "r1", agent_visible: true,
-    scope: {origin: "https://example.com", frame_origins: ["https://example.com"], fields: ["given_name", "document_number"]}}}});
+    kind: "fill_record", record_id: "r1", fields: ["given_name", "document_number"]}}});
 assert(!nodes["page-lede"].textContent.includes("non-document"));
 assert.match(nodes["page-lede"].textContent, /except the document number/);
 // Checkout without a screenshot shows a missing-screenshot notice.

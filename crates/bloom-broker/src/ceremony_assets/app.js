@@ -1459,11 +1459,9 @@ function renderCardReview(session) {
   const effect = manifest.card_effect;
   if (["save_record", "delete_record", "fill_record"].includes(effect.kind)) {
     const saving = effect.kind === "save_record", filling = effect.kind === "fill_record";
-    const hidesNumber = filling && effect.scope.fields.includes("document_number");
-    const visible = filling && effect.agent_visible;
+    const hidesNumber = filling && effect.fields.includes("document_number");
     const [title, lede, button] = saving ? ["Save your details", "Enter details once, privately. Agents can see the label and which fields are saved, but not their values.", "Save with passkey"]
-      : visible ? ["Fill your details", "Bloom unlocks these " + (hidesNumber ? "saved details" : "saved non-document contact details") + " for this 8-hour browser session and fills them on this website. After this, the agent can read these details on the page" + (hidesNumber ? ", except the document number; Bloom hides it from the agent's view of the page" : "") + ". This does not authorize payment.", "Fill with passkey"]
-      : filling ? ["Autofill details", "Share only these saved fields with this website. This does not authorize payment.", "Autofill with passkey"]
+      : filling ? ["Unlock your details", "Bloom unlocks these " + (hidesNumber ? "saved details" : "saved non-document contact details") + " for this 8-hour browser session. After filling, the agent can read them on the page" + (hidesNumber ? ", except the document number; Bloom hides it from the agent's view of the page" : "") + ". This does not authorize payment.", "Unlock with passkey"]
       : ["Delete saved details", "Remove these saved details from Bloom. Existing bookings and accounts are unaffected.", "Delete with passkey"];
     document.getElementById("page-title").textContent = title;
     document.getElementById("page-lede").textContent = lede;
@@ -1472,9 +1470,7 @@ function renderCardReview(session) {
     facts.append(el("dt",{},"Details"),el("dd",{},saving ? effect.label : (manifest.record?.label || effect.record_id)));
     const nodes = [facts];
     if (filling) {
-      facts.append(el("dt",{},"Website"),el("dd",{},effect.scope.origin),
-        el("dt",{},"Receiving frames"),el("dd",{},effect.scope.frame_origins.join(", ")),
-        el("dt",{},"Fields"),el("dd",{},effect.scope.fields.map(field=>field.replaceAll("_"," ")).join(", ")));
+      facts.append(el("dt",{},"Fields"),el("dd",{},effect.fields.map(field=>field.replaceAll("_"," ")).join(", ")));
       if (effect.agent_description) nodes.push(el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description));
     }
     reviewNode.replaceChildren(...nodes);
@@ -4716,14 +4712,13 @@ async function finishBrowserResult(session, result) {
     clearInterval(expiryTimer);
     if (effect.kind === "save_record") statusNode.textContent = "Saved privately. You can close this page.";
     if (effect.kind === "delete_record") statusNode.textContent = "Deleted. You can close this page.";
-    if (effect.kind === "fill_record") statusNode.textContent = effect.agent_visible ? "Approved. Bloom is filling these fields; the agent continues on the page. No payment was approved." : "Approved. Bloom is filling these fields privately. No payment was approved.";
+    if (effect.kind === "fill_record") statusNode.textContent = "Approved. Bloom unlocked these fields for this browser session; the agent continues on the page. No payment was approved.";
     cardFields.hidden = true;
     recordFields.hidden = true;
     approve.hidden = true;
     cancel.hidden = true;
-    // An agent-requested fill has no private view to open.
-    const agentFill = effect.kind === "fill_record" && effect.agent_visible;
-    if (result.challenge_url && !agentFill) {
+    // A saved-record unlock has no private view to open.
+    if (result.challenge_url && effect.kind !== "fill_record") {
       const link = el("a", {href: result.challenge_url, target: "_blank", rel: "noopener noreferrer", class: "primary-link"}, "Open private checkout view");
       reviewNode.append(el("p", {}, link));
       window.open(result.challenge_url, "_blank", "noopener,noreferrer");

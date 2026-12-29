@@ -784,7 +784,6 @@ async fn failed_verifying_write_leaves_card_ceremony_retryable() {
             id.clone(),
             bloom_signer_api::CardEffect::SaveRecord {
                 record_id: Token::new("self").unwrap(),
-                record_kind: bloom_signer_api::RecordKind::Person,
                 label: "Me".into(),
             },
             card_test_now(),
@@ -828,7 +827,7 @@ async fn private_record_save_and_release_use_real_signer_and_hide_values() {
         CheckoutIntakeRequest, CheckoutIntakeResponse, bind_checkout_intake,
         serve_checkout_listener,
     };
-    use bloom_signer_api::{CardEffect, FillScope, RecordField};
+    use bloom_signer_api::{CardEffect, RecordField};
     use std::os::unix::fs::PermissionsExt;
     let broker = CeremonyBroker::new(real_ceremony_signer());
     let first = broker
@@ -836,7 +835,6 @@ async fn private_record_save_and_release_use_real_signer_and_hide_values() {
             operation("b1"),
             CardEffect::SaveRecord {
                 record_id: Token::new("wife").unwrap(),
-                record_kind: bloom_signer_api::RecordKind::Person,
                 label: "Wife".into(),
             },
             card_test_now(),
@@ -861,7 +859,6 @@ async fn private_record_save_and_release_use_real_signer_and_hide_values() {
             operation("b2"),
             CardEffect::SaveRecord {
                 record_id: Token::new("self").unwrap(),
-                record_kind: bloom_signer_api::RecordKind::Person,
                 label: "Me".into(),
             },
             card_test_now(),
@@ -916,14 +913,8 @@ async fn private_record_save_and_release_use_real_signer_and_hide_values() {
         CheckoutIntakeRequest::Record {
             operation_id: operation("b3"),
             record_id: Token::new("wife").unwrap(),
-            scope: FillScope {
-                origin: "https://airline.example".into(),
-                frame_origins: vec!["https://airline.example".into()],
-                document_binding: Digest32::from_bytes([3; 32]),
-                fields: vec![RecordField::GivenName, RecordField::FamilyName],
-            },
+            fields: vec![RecordField::GivenName, RecordField::FamilyName],
             recipient_key: recipient.public_key().clone(),
-            agent_visible: true,
             agent_description: "Shipping form".into(),
             challenge_url: "http://127.0.0.1:28740/private?token=synthetic".into(),
         },
@@ -936,8 +927,8 @@ async fn private_record_save_and_release_use_real_signer_and_hide_values() {
     let session = card_session_json(&broker, &prepared).await;
     assert_eq!(session["review_manifest"]["record"]["label"], "Wife");
     assert_eq!(
-        session["review_manifest"]["card_effect"]["agent_visible"],
-        true
+        session["review_manifest"]["card_effect"]["fields"],
+        serde_json::json!(["given_name", "family_name"])
     );
     assert!(!session.to_string().contains("SyntheticWife"));
     assert_eq!(
@@ -1373,7 +1364,6 @@ fn a_failed_card_projection_read_releases_the_signer_reservation() {
     let broker = CeremonyBroker::new(signer.clone());
     let save = |id: &str| CardEffect::SaveRecord {
         record_id: Token::new(id).unwrap(),
-        record_kind: bloom_signer_api::RecordKind::Person,
         label: "Synthetic".into(),
     };
     signer.fail_card_list.store(true, Ordering::SeqCst);
