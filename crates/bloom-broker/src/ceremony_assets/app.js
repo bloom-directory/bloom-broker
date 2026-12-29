@@ -11,7 +11,8 @@ const importFields = document.getElementById("import-fields");
 const mnemonicInput = document.getElementById("mnemonic-input");
 const rawKeyInput = document.getElementById("raw-key-input");
 const cardFields = document.getElementById("card-fields");
-const travelerFields = document.getElementById("traveler-fields");
+const recordFields = document.getElementById("record-fields");
+const recordPerson = document.getElementById("record-person");
 const cardCvcFields = document.getElementById("card-cvc-fields");
 const formError = document.getElementById("form-error");
 const panelTitle = document.getElementById("panel-title");
@@ -261,7 +262,7 @@ let orderPreviewUrl = null;
 function clearPrivateReview() {
   if (orderPreviewUrl) URL.revokeObjectURL(orderPreviewUrl);
   orderPreviewUrl = null;
-  for (const fields of [cardFields, travelerFields, cardCvcFields]) {
+  for (const fields of [cardFields, recordFields, cardCvcFields]) {
     for (const input of fields.querySelectorAll?.("input, textarea, select") || []) input.value = "";
   }
   for (const node of reviewNode.querySelectorAll?.(".order-preview, .order-fields") || []) node.remove();
@@ -1457,29 +1458,28 @@ function renderCardReview(session) {
   approve.textContent = meta.button;
   const manifest = session.review_manifest;
   const effect = manifest.card_effect;
-  if (["save_traveler", "delete_traveler", "fill_traveler"].includes(effect.kind)) {
-    const saving = effect.kind === "save_traveler", filling = effect.kind === "fill_traveler";
-    document.getElementById("page-title").textContent = saving ? "Save a traveler" : filling ? "Autofill traveler details" : "Delete a traveler";
-    document.getElementById("page-lede").textContent = saving
-      ? "Enter details once, privately. Agents can see the label and which fields are saved, but not their values."
-      : filling ? "Share only these saved fields with this booking site. This does not authorize payment."
-      : "Remove this person's saved details from Bloom. Existing airline bookings are unaffected.";
-    approve.textContent = saving ? "Save with passkey" : filling ? "Autofill with passkey" : "Delete with passkey";
+  if (["save_record", "delete_record", "fill_record"].includes(effect.kind)) {
+    const saving = effect.kind === "save_record", filling = effect.kind === "fill_record";
+    const hidesNumber = filling && effect.fields.includes("document_number");
+    const [title, lede, button] = saving ? ["Save your details", "Enter details once, privately. Agents can see the label and which fields are saved, but not their values.", "Save with passkey"]
+      : filling ? ["Unlock your details", "Bloom unlocks these " + (hidesNumber ? "saved details" : "saved non-document contact details") + " for this 8-hour browser session. After filling, the agent can read them on the page" + (hidesNumber ? ", except the document number; Bloom hides it from the agent's view of the page" : "") + ". This does not authorize payment.", "Unlock with passkey"]
+      : ["Delete saved details", "Remove these saved details from Bloom. Existing bookings and accounts are unaffected.", "Delete with passkey"];
+    document.getElementById("page-title").textContent = title;
+    document.getElementById("page-lede").textContent = lede;
+    approve.textContent = button;
     const facts = el("dl", {class:"facts"});
-    facts.append(el("dt",{},"Traveler"),el("dd",{},saving ? effect.label : (manifest.traveler?.label || effect.traveler_id)));
+    facts.append(el("dt",{},"Details"),el("dd",{},saving ? effect.label : (manifest.record?.label || effect.record_id)));
+    const nodes = [facts];
     if (filling) {
-      facts.append(el("dt",{},"Website"),el("dd",{},effect.scope.origin),
-        el("dt",{},"Receiving frames"),el("dd",{},effect.scope.frame_origins.join(", ")),
-        el("dt",{},"Fields"),el("dd",{},effect.scope.fields.map(field=>field.replaceAll("_"," ")).join(", ")));
+      facts.append(el("dt",{},"Fields"),el("dd",{},effect.fields.map(field=>field.replaceAll("_"," ")).join(", ")));
+      if (effect.agent_description) nodes.push(el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description));
     }
-    reviewNode.replaceChildren(facts);
+    reviewNode.replaceChildren(...nodes);
     const expiry=el("p",{class:"expiry"});reviewNode.append(expiry);startExpiry(session,expiry);
     return;
   }
-  const handoff = effect.kind === "manual_checkout" && !effect.card_id;
   const page = document.getElementById("ceremony-page");
-  page?.classList?.toggle("browser-handoff", handoff);
-  page?.classList?.remove("request-expired");
+  page?.classList?.remove("browser-handoff", "request-expired");
   panelKicker.textContent = "Step 1 of 2 · Check";
   const facts = el("dl", {class: "facts"});
   const fact = (name, value) => facts.append(el("dt", {}, name), el("dd", {}, value));
@@ -1559,27 +1559,9 @@ function renderCardReview(session) {
       })
       .catch(() => {});
     reviewNode.replaceChildren(facts, entered, preview, el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description), el("p", {}, "Bloom reports the merchant's confirmation; it does not verify your bank charge."));
-  } else if (effect.kind === "manual_checkout" && !effect.card_id) {
-    document.getElementById("page-title").textContent = "Open Bloom's browser";
-    panelKicker.textContent = "Review this request";
-    panelTitle.textContent = "Your task";
-    approve.textContent = "Open browser with passkey";
-    document.getElementById("page-lede").textContent = "Continue where your agent stopped. No payment is approved and no saved card is shared.";
-    statusNode.textContent = "";
-    const steps = effect.agent_description.split(/(?<=[.!?])\s+(?=[A-Z])|\n+/u).filter(Boolean);
-    const instructions = el("details", {class: "agent-instructions", open: ""},
-      el("summary", {}, "Agent instructions · not verified by Bloom"),
-      el("ul", {}, ...steps.map(step => el("li", {}, step))));
-    reviewNode.replaceChildren(facts, instructions,
-      el("p", {class: "handoff-return"}, "When finished, click Done to return control to your agent."));
-  } else if (effect.kind === "manual_checkout") {
-    approve.textContent = "Open private view with passkey";
-    document.getElementById("page-lede").textContent = "Payment facts could not be verified. Open the private view to finish yourself. No saved card will be released and no automated payment is approved.";
-    reviewNode.replaceChildren(facts, el("h3", {}, "Described by agent — not verified"), el("p", {}, effect.agent_description));
   } else reviewNode.replaceChildren(facts);
   const expiry = el("p", {class: "expiry"});
-  if (handoff) reviewNode.prepend(expiry);
-  else reviewNode.append(expiry);
+  reviewNode.append(expiry);
   startExpiry(session, expiry);
 }
 
@@ -2453,17 +2435,19 @@ function setupCardFields() {
 }
 
 function cardFieldsInput(session) {
-  if (session.review_manifest.card_effect.kind === "save_traveler") {
-    const traveler = {};
-    for (const field of travelerFields.querySelectorAll("input,select")) {
-      if (!field.checkValidity()) { field.reportValidity(); throw new CardFieldError("Check the traveler details."); }
-      let value = field.value.trim();
-      if (field.required && !value) {field.focus();throw new CardFieldError("Enter the name as on the travel document.");}
-      const key = field.id.slice("traveler-".length);
-      if (key === "nationality" || key === "document_country") value = value.toUpperCase();
-      if (value) traveler[key] = value;
+  const effect = session.review_manifest.card_effect;
+  if (effect.kind === "save_record") {
+    const record = {};
+    for (const field of recordPerson.querySelectorAll("input,select")) {
+      if (!field.id.startsWith("record-")) continue;
+      if (!field.checkValidity()) { field.reportValidity(); throw new CardFieldError("Check the details."); }
+      const key = field.id.slice("record-".length);
+      const value = field.value.trim();
+      if (field.required && !value) {field.focus();throw new CardFieldError("Fill in the required fields.");}
+      if (key === "phone" && value.length > 48) {field.focus();throw new CardFieldError("The phone number is too long.");}
+      if (value) record[key] = value;
     }
-    return {traveler};
+    return {record};
   }
   const ids = session.review_manifest.card_effect.kind === "add" ? ["card-number", "card-expiry", "card-name"]
     : session.review_manifest.card_effect.kind === "checkout" ? ["card-cvc"] : [];
@@ -2488,16 +2472,16 @@ function reportCardFailure(session, error) {
   // error can follow a change Signer already committed.
   if (!(error?.status >= 400 && error.status < 500)) {
     statusNode.textContent = "Outcome unknown.";
-    formError.textContent = "Bloom lost the answer to this approval, so the change may already have been made. Ask your agent to check your saved cards and travelers before trying again.";
+    formError.textContent = "Bloom lost the answer to this approval, so the change may already have been made. Ask your agent to check your saved cards and details before trying again.";
     formError.hidden = false;
     clearInterval(expiryTimer);
-    for (const node of [approve, cancel, cardFields, cardCvcFields, travelerFields]) node.hidden = true;
+    for (const node of [approve, cancel, cardFields, cardCvcFields, recordFields]) node.hidden = true;
     return;
   }
   const effect = session.review_manifest?.card_effect?.kind;
-  const action = effect === "save_traveler" ? "Traveler not saved"
-    : effect === "delete_traveler" ? "Traveler not deleted"
-    : effect === "fill_traveler" ? "Autofill not approved"
+  const action = effect === "save_record" ? "Details not saved"
+    : effect === "delete_record" ? "Details not deleted"
+    : effect === "fill_record" ? "Fill not approved"
     : session.ceremony_kind === "card_add" ? "Card not saved"
     : session.ceremony_kind === "card_delete" ? "Card not deleted" : "Not approved";
   const reason = error?.message === "invalid card details"
@@ -2506,7 +2490,7 @@ function reportCardFailure(session, error) {
   formError.textContent = `${action}. ${reason} This link is used up; ask your agent for a new one.`;
   formError.hidden = false;
   clearInterval(expiryTimer);
-  for (const node of [approve, cancel, cardFields, cardCvcFields, travelerFields]) node.hidden = true;
+  for (const node of [approve, cancel, cardFields, cardCvcFields, recordFields]) node.hidden = true;
 }
 
 function reportApprovalFailure(error) {
@@ -4430,7 +4414,17 @@ async function loadCeremony() {
   approve.disabled = false;
   setupCardFields();
   cardFields.hidden = session.review_manifest?.card_effect?.kind !== "add";
-  travelerFields.hidden = session.review_manifest?.card_effect?.kind !== "save_traveler";
+  const recordEffect = session.review_manifest?.card_effect;
+  recordFields.hidden = recordEffect?.kind !== "save_record";
+  const replaceNote = document.getElementById("record-replace-note");
+  const existingRecord = session.review_manifest?.record;
+  if (existingRecord) {
+    replaceNote.textContent = `Replaces: ${existingRecord.label}. Blank optional fields are forgotten.`;
+    replaceNote.hidden = false;
+  } else {
+    replaceNote.textContent = "";
+    replaceNote.hidden = true;
+  }
   cardCvcFields.hidden = session.review_manifest?.card_effect?.kind !== "checkout";
   renderReview(session);
   recoveryFields.hidden = session.ceremony_kind !== "wallet_recovery";
@@ -4569,7 +4563,7 @@ async function run(session) {
     const input = {credential_prf: encodeUrl(prf), ...cardInput};
     secret = te.encode(canonicalJson(input));
     prf.fill(0);
-    for (const field of [...cardFields.querySelectorAll("input"), ...cardCvcFields.querySelectorAll("input"), ...travelerFields.querySelectorAll("input,select")]) field.value = "";
+    for (const field of [...cardFields.querySelectorAll("input"), ...cardCvcFields.querySelectorAll("input"), ...recordFields.querySelectorAll("input,select")]) field.value = "";
   } else if (kind === "wallet_registration" || (kind === "wallet_import" && !legacyPasskeyImport)) {
     const created = await createCredential(session, 0);
     const prf = await ensureNewCredentialPrf(session, created, 1);
@@ -4735,18 +4729,19 @@ async function finishBrowserResult(session, result) {
   approve.disabled = true;
   if (session.ceremony_kind.startsWith("card_")) {
     const effect = session.review_manifest.card_effect;
-    statusNode.textContent = effect.kind === "manual_checkout" ? (effect.card_id ? "Private view authorized. No saved card was released." : "Bloom's browser is yours. Click Done there to hand it back.") : effect.kind === "site_checkout" ? "Approved. Bloom is placing the order with your saved payment method; the outcome is reported by the shop." : session.ceremony_kind === "card_checkout" ? "Approved. Checkout is continuing; the outcome is reported by the merchant." : session.ceremony_kind === "card_add" ? "Card saved. You can close this page." : "Card deleted. You can close this page.";
+    statusNode.textContent = effect.kind === "site_checkout" ? "Approved. Bloom is placing the order with your saved payment method; the outcome is reported by the shop." : session.ceremony_kind === "card_checkout" ? "Approved. Checkout is continuing; the outcome is reported by the merchant." : session.ceremony_kind === "card_add" ? "Card saved. You can close this page." : "Card deleted. You can close this page.";
     clearInterval(expiryTimer);
-    if (effect.kind === "save_traveler") statusNode.textContent = "Traveler saved privately. You can close this page.";
-    if (effect.kind === "delete_traveler") statusNode.textContent = "Traveler deleted. You can close this page.";
-    if (effect.kind === "fill_traveler") statusNode.textContent = "Approved. Bloom is filling these traveler fields privately. No payment was approved.";
+    if (effect.kind === "save_record") statusNode.textContent = "Saved privately. You can close this page.";
+    if (effect.kind === "delete_record") statusNode.textContent = "Deleted. You can close this page.";
+    if (effect.kind === "fill_record") statusNode.textContent = "Approved. Bloom unlocked these fields for this browser session; the agent continues on the page. No payment was approved.";
     cardFields.hidden = true;
-    travelerFields.hidden = true;
+    recordFields.hidden = true;
     cardCvcFields.hidden = true;
     approve.hidden = true;
     cancel.hidden = true;
-    if (result.challenge_url) {
-      const link = el("a", {href: result.challenge_url, target: "_blank", rel: "noopener noreferrer", class: "primary-link"}, effect.kind === "manual_checkout" && !effect.card_id ? "Open Bloom's browser" : "Open private checkout view");
+    // A saved-record unlock has no private view to open.
+    if (result.challenge_url && effect.kind !== "fill_record") {
+      const link = el("a", {href: result.challenge_url, target: "_blank", rel: "noopener noreferrer", class: "primary-link"}, "Open private checkout view");
       reviewNode.append(el("p", {}, link));
       window.open(result.challenge_url, "_blank", "noopener,noreferrer");
       // Popup blockers need a retry link. Retain this capability for at most

@@ -6,14 +6,16 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct TravelerPublic {
-    pub traveler_id: Token,
+pub struct RecordPublic {
+    pub record_id: Token,
     pub label: String,
-    pub fields: Vec<TravelerField>,
+    pub fields: Vec<RecordField>,
+    /// Random token regenerated on every save so callers detect replacement.
+    pub revision: String,
 }
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TravelerField {
+pub enum RecordField {
     GivenName,
     FamilyName,
     BornOn,
@@ -25,19 +27,25 @@ pub enum TravelerField {
     DocumentNumber,
     DocumentCountry,
     DocumentExpiry,
+    AddressLine1,
+    AddressLine2,
+    City,
+    Region,
+    PostalCode,
+    Country,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct TravelerSaveRequest {
+pub struct RecordSaveRequest {
     pub operation_id: OperationId,
-    pub traveler_id: Token,
+    pub record_id: Token,
     pub label: String,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct TravelerDeleteRequest {
+pub struct RecordDeleteRequest {
     pub operation_id: OperationId,
-    pub traveler_id: Token,
+    pub record_id: Token,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

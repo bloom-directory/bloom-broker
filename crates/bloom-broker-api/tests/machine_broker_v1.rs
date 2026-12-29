@@ -269,15 +269,15 @@ fn machine_requests() -> Vec<MachineBrokerRequest> {
     vec![
         MachineBrokerRequest::SystemHello(hello()),
         MachineBrokerRequest::CardList(Empty {}),
-        MachineBrokerRequest::TravelerList(Empty {}),
-        MachineBrokerRequest::TravelerSave(TravelerSaveRequest {
+        MachineBrokerRequest::RecordList(Empty {}),
+        MachineBrokerRequest::RecordSave(RecordSaveRequest {
             operation_id: operation(90),
-            traveler_id: token("wife"),
+            record_id: token("wife"),
             label: "Wife".into(),
         }),
-        MachineBrokerRequest::TravelerDelete(TravelerDeleteRequest {
+        MachineBrokerRequest::RecordDelete(RecordDeleteRequest {
             operation_id: operation(91),
-            traveler_id: token("wife"),
+            record_id: token("wife"),
         }),
         MachineBrokerRequest::CardAdd(CardAddRequest {
             operation_id: operation(1),
@@ -586,13 +586,14 @@ fn machine_responses() -> Vec<MachineBrokerResponse> {
         }),
         MachineBrokerResponse::CredentialReplacePrepare(custody_prepared.clone()),
         MachineBrokerResponse::CredentialRemovePrepare(custody_prepared.clone()),
-        MachineBrokerResponse::TravelerList(vec![TravelerPublic {
-            traveler_id: token("wife"),
+        MachineBrokerResponse::RecordList(vec![RecordPublic {
+            record_id: token("wife"),
             label: "Wife".into(),
-            fields: vec![TravelerField::GivenName, TravelerField::FamilyName],
+            fields: vec![RecordField::GivenName, RecordField::AddressLine1],
+            revision: "rev-wife-1".into(),
         }]),
-        MachineBrokerResponse::TravelerSave(custody_prepared.clone()),
-        MachineBrokerResponse::TravelerDelete(custody_prepared.clone()),
+        MachineBrokerResponse::RecordSave(custody_prepared.clone()),
+        MachineBrokerResponse::RecordDelete(custody_prepared.clone()),
         MachineBrokerResponse::CardList(vec![CardPublic {
             card_id: token("card-one"),
             label: "Synthetic card".into(),
@@ -644,19 +645,19 @@ where
 
 #[test]
 fn every_machine_broker_variant_matches_frozen_v1_frames() {
-    // The unreleased 1.8 fixture combines the remote-ceremony methods and
+    // The 1.9 fixture combines the remote-ceremony methods and
     // surface selection with native and Safe review fields, cards and private
-    // travelers. Empty review vectors remain omitted from pre-existing frames.
+    // records. Empty review vectors remain omitted from pre-existing frames.
     assert_eq!(MachineBrokerMethod::ALL.len(), 53);
     assert_wire_digest(
         "machine requests",
         machine_requests(),
-        "4b5a2875560d09b08c808e2a401748df8e5aaf9fbbc4e09f51bbe4768df8326f",
+        "d53a48cb5303b2f838312b3bea71c633fbb9480663312ed996c4bd63a06a6477",
     );
     assert_wire_digest(
         "machine responses",
         machine_responses(),
-        "04ae64aff58bdc186cc97c92ed82de8414cec4ce06c46a4e6905d305024bd6ba",
+        "8af8511b91808083c2359f6d6e387033a3f6d7f7ab62827b49e5ba6b80920f4b",
     );
 }
 

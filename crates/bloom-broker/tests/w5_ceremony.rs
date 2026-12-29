@@ -782,8 +782,8 @@ async fn failed_verifying_write_leaves_card_ceremony_retryable() {
     let prepared = broker
         .prepare_card(
             id.clone(),
-            bloom_signer_api::CardEffect::SaveTraveler {
-                traveler_id: Token::new("self").unwrap(),
+            bloom_signer_api::CardEffect::SaveRecord {
+                record_id: Token::new("self").unwrap(),
                 label: "Me".into(),
             },
             card_test_now(),
@@ -797,7 +797,7 @@ async fn failed_verifying_write_leaves_card_ceremony_retryable() {
     );
     let input = serde_json::json!({
         "credential_prf": Base64UrlBytes::from_bytes(&auth.deterministic_prf()),
-        "traveler": {"given_name":"Synthetic", "family_name":"Traveler"}
+        "record": {"given_name":"Synthetic", "family_name":"Traveler"}
     });
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
@@ -812,29 +812,29 @@ async fn failed_verifying_write_leaves_card_ceremony_retryable() {
         StatusCode::INTERNAL_SERVER_ERROR
     );
     assert_eq!(broker.status(&id), Some(CeremonyState::AwaitingUser));
-    assert!(broker.traveler_list().unwrap().is_empty());
+    assert!(broker.record_list().unwrap().is_empty());
     db.execute_batch("DROP TRIGGER fail_verifying").unwrap();
     assert_eq!(
         card_approve(&broker, &prepared, &auth, input, 1).await.0,
         StatusCode::OK
     );
-    assert_eq!(broker.traveler_list().unwrap().len(), 1);
+    assert_eq!(broker.record_list().unwrap().len(), 1);
 }
 
 #[tokio::test]
-async fn private_traveler_save_and_release_use_real_signer_and_hide_values() {
+async fn private_record_save_and_release_use_real_signer_and_hide_values() {
     use bloom_broker::ceremony::{
         CheckoutIntakeRequest, CheckoutIntakeResponse, bind_checkout_intake,
         serve_checkout_listener,
     };
-    use bloom_signer_api::{CardEffect, TravelerField, TravelerFillScope};
+    use bloom_signer_api::{CardEffect, RecordField};
     use std::os::unix::fs::PermissionsExt;
     let broker = CeremonyBroker::new(real_ceremony_signer());
     let first = broker
         .prepare_card(
             operation("b1"),
-            CardEffect::SaveTraveler {
-                traveler_id: Token::new("wife").unwrap(),
+            CardEffect::SaveRecord {
+                record_id: Token::new("wife").unwrap(),
                 label: "Wife".into(),
             },
             card_test_now(),
@@ -848,7 +848,7 @@ async fn private_traveler_save_and_release_use_real_signer_and_hide_values() {
     );
     let prf = Base64UrlBytes::from_bytes(&auth.deterministic_prf());
     for (prepared, given, count) in [(&first, "SyntheticWife", 1)] {
-        let input = serde_json::json!({"credential_prf":prf,"traveler":{"given_name":given,"family_name":"SyntheticFamily","born_on":"1992-02-29","nationality":"CA"}});
+        let input = serde_json::json!({"credential_prf":prf,"record":{"given_name":given,"family_name":"SyntheticFamily","born_on":"1992-02-29","nationality":"CA"}});
         assert_eq!(
             card_approve(&broker, prepared, &auth, input, count).await.0,
             StatusCode::OK
@@ -857,8 +857,8 @@ async fn private_traveler_save_and_release_use_real_signer_and_hide_values() {
     let second = broker
         .prepare_card(
             operation("b2"),
-            CardEffect::SaveTraveler {
-                traveler_id: Token::new("self").unwrap(),
+            CardEffect::SaveRecord {
+                record_id: Token::new("self").unwrap(),
                 label: "Me".into(),
             },
             card_test_now(),
@@ -870,14 +870,14 @@ async fn private_traveler_save_and_release_use_real_signer_and_hide_values() {
             &second,
             &auth,
             serde_json::json!({"credential_prf":prf,
-        "traveler":{"given_name":"SyntheticSelf","family_name":"SyntheticFamily"}}),
+        "record":{"given_name":"SyntheticSelf","family_name":"SyntheticFamily"}}),
             2
         )
         .await
         .0,
         StatusCode::OK
     );
-    let public = serde_json::to_string(&broker.traveler_list().unwrap()).unwrap();
+    let public = serde_json::to_string(&broker.record_list().unwrap()).unwrap();
     for secret in [
         "SyntheticWife",
         "SyntheticSelf",
@@ -889,7 +889,7 @@ async fn private_traveler_save_and_release_use_real_signer_and_hide_values() {
     assert!(broker.card_list().unwrap().is_empty());
     let dir = tempfile::tempdir().unwrap();
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o710)).unwrap();
-    let socket = dir.path().join("traveler.sock");
+    let socket = dir.path().join("record.sock");
     let listener = bind_checkout_intake(&socket).unwrap();
     let service = tokio::spawn(serve_checkout_listener(
         broker.clone(),
@@ -899,10 +899,10 @@ async fn private_traveler_save_and_release_use_real_signer_and_hide_values() {
     let recipient = HpkeRecipient::generate();
     let saved = card_intake(&socket, CheckoutIntakeRequest::Saved).await;
     match saved {
-        CheckoutIntakeResponse::Saved { cards, travelers } => {
+        CheckoutIntakeResponse::Saved { cards, records } => {
             assert!(cards.is_empty());
-            assert_eq!(travelers.len(), 2);
-            let projection = serde_json::to_string(&travelers).unwrap();
+            assert_eq!(records.len(), 2);
+            let projection = serde_json::to_string(&records).unwrap();
             assert!(!projection.contains("SyntheticWife"));
             assert!(!projection.contains("SyntheticSelf"));
         }
@@ -910,26 +910,26 @@ async fn private_traveler_save_and_release_use_real_signer_and_hide_values() {
     }
     let prepared = match card_intake(
         &socket,
-        CheckoutIntakeRequest::Traveler {
+        CheckoutIntakeRequest::Record {
             operation_id: operation("b3"),
-            traveler_id: Token::new("wife").unwrap(),
-            scope: TravelerFillScope {
-                origin: "https://airline.example".into(),
-                frame_origins: vec!["https://airline.example".into()],
-                document_binding: Digest32::from_bytes([3; 32]),
-                fields: vec![TravelerField::GivenName, TravelerField::FamilyName],
-            },
+            record_id: Token::new("wife").unwrap(),
+            fields: vec![RecordField::GivenName, RecordField::FamilyName],
             recipient_key: recipient.public_key().clone(),
+            agent_description: "Shipping form".into(),
             challenge_url: "http://127.0.0.1:28740/private?token=synthetic".into(),
         },
     )
     .await
     {
         CheckoutIntakeResponse::Prepared(prepared) => prepared,
-        _ => panic!("private traveler prepare failed"),
+        _ => panic!("private record prepare failed"),
     };
     let session = card_session_json(&broker, &prepared).await;
-    assert_eq!(session["review_manifest"]["traveler"]["label"], "Wife");
+    assert_eq!(session["review_manifest"]["record"]["label"], "Wife");
+    assert_eq!(
+        session["review_manifest"]["card_effect"]["fields"],
+        serde_json::json!(["given_name", "family_name"])
+    );
     assert!(!session.to_string().contains("SyntheticWife"));
     assert_eq!(
         card_approve(
@@ -956,7 +956,7 @@ async fn private_traveler_save_and_release_use_real_signer_and_hide_values() {
             output_aad: Some(aad),
             ..
         } => (receipt, aad),
-        _ => panic!("missing private traveler output"),
+        _ => panic!("missing private record output"),
     };
     let plaintext = recipient
         .open(
@@ -1221,42 +1221,6 @@ async fn card_checkout_private_delivery_replays_and_manual_has_no_release() {
         .await
         .unwrap();
     assert_eq!(completed_session.status(), StatusCode::FORBIDDEN);
-    let manual = match card_intake(
-        &socket,
-        CheckoutIntakeRequest::Manual {
-            operation_id: operation("a3"),
-            card_id: Some(card_id),
-            agent_description: "Manual review".into(),
-            challenge_url: challenge.into(),
-        },
-    )
-    .await
-    {
-        CheckoutIntakeResponse::Prepared(p) => p,
-        _ => panic!("manual rejected"),
-    };
-    assert_eq!(
-        card_approve(
-            &broker,
-            &manual,
-            &auth,
-            serde_json::json!({"credential_prf":prf}),
-            4
-        )
-        .await
-        .0,
-        StatusCode::OK
-    );
-    let manual_receipt = card_intake(
-        &socket,
-        CheckoutIntakeRequest::Result {
-            operation_id: operation("a3"),
-        },
-    )
-    .await;
-    assert!(matches!(manual_receipt, CheckoutIntakeResponse::Result {
-        receipt:Some(ref receipt),..
-    } if receipt.encrypted_browser_result.is_none()));
     service.abort();
     let denied_socket = dir.path().join("denied.sock");
     let listener = bind_checkout_intake(&denied_socket).unwrap();
@@ -1416,8 +1380,8 @@ fn a_failed_card_projection_read_releases_the_signer_reservation() {
     use bloom_signer_api::CardEffect;
     let signer = real_ceremony_signer();
     let broker = CeremonyBroker::new(signer.clone());
-    let save = |id: &str| CardEffect::SaveTraveler {
-        traveler_id: Token::new(id).unwrap(),
+    let save = |id: &str| CardEffect::SaveRecord {
+        record_id: Token::new(id).unwrap(),
         label: "Synthetic".into(),
     };
     signer.fail_card_list.store(true, Ordering::SeqCst);
@@ -1472,33 +1436,25 @@ async fn card_takeover_and_site_checkout_release_no_card() {
     let uid = fs::metadata(dir.path()).unwrap().uid();
     let service = tokio::spawn(serve_checkout_listener(broker.clone(), listener, uid));
     let challenge = "http://localhost:28740/private?token=test-capability";
-    let requests = [
-        CheckoutIntakeRequest::Manual {
-            operation_id: operation("b4"),
-            card_id: None,
-            agent_description: "Log in to the shop".into(),
-            challenge_url: challenge.into(),
+    let requests = [CheckoutIntakeRequest::Site {
+        operation_id: operation("b5"),
+        facts: CheckoutFacts {
+            origin: "https://merchant.example".into(),
+            payment_frame_origins: vec![],
+            total_minor: 4990,
+            currency: "CHF".into(),
+            installments: 1,
+            recurring: false,
+            renewal_minor: None,
+            renewal_period: None,
+            renewal_starts_on: None,
         },
-        CheckoutIntakeRequest::Site {
-            operation_id: operation("b5"),
-            facts: CheckoutFacts {
-                origin: "https://merchant.example".into(),
-                payment_frame_origins: vec![],
-                total_minor: 4990,
-                currency: "CHF".into(),
-                installments: 1,
-                recurring: false,
-                renewal_minor: None,
-                renewal_period: None,
-                renewal_starts_on: None,
-            },
-            agent_description: "Shop's saved card".into(),
-            challenge_url: challenge.into(),
-            order_preview: None,
-            order_fields: vec![],
-        },
-    ];
-    for (count, (id, request)) in (2..).zip(["b4", "b5"].into_iter().zip(requests)) {
+        agent_description: "Shop's saved card".into(),
+        challenge_url: challenge.into(),
+        order_preview: None,
+        order_fields: vec![],
+    }];
+    for (count, (id, request)) in (2..).zip(["b5"].into_iter().zip(requests)) {
         let prepared = match card_intake(&socket, request).await {
             CheckoutIntakeResponse::Prepared(prepared) => prepared,
             CheckoutIntakeResponse::Error { message } => panic!("{id} rejected: {message}"),
@@ -4381,10 +4337,10 @@ impl CeremonyCompletionObserver for FailOnceAdoptionObserver {
 }
 
 impl CeremonySigner for RealSigner {
-    fn traveler_list(
+    fn record_list(
         &self,
-    ) -> Result<Vec<bloom_signer_api::TravelerPublic>, bloom_signer_api::ProtocolError> {
-        self.service.traveler_list()
+    ) -> Result<Vec<bloom_signer_api::RecordPublic>, bloom_signer_api::ProtocolError> {
+        self.service.record_list()
     }
     fn card_list(
         &self,

@@ -61,8 +61,10 @@ pub const RATE_LIMIT_DETAILS_MINOR: u16 = 4;
 /// hello before a response can carry a field their strict decoder rejects.
 // Released 1.7 used strict catalog-policy and hash-only caller shapes.
 // The signing release negotiates its incompatible contract once, as 1.8.
-pub const BROKER_API_MINOR_MIN: u16 = 8;
-pub const BROKER_API_MINOR_MAX: u16 = 8;
+// Released 1.8 (Bloom v0.5.2) named saved people with `*Traveler` methods and
+// effects. Version 1.9 replaces them with saved records.
+pub const BROKER_API_MINOR_MIN: u16 = 9;
+pub const BROKER_API_MINOR_MAX: u16 = 9;
 pub const BROKER_API_CURRENT: ProtocolVersion =
     ProtocolVersion::new(BROKER_API_MAJOR, BROKER_API_MINOR_MAX);
 pub const BROKER_API_RANGE: ProtocolVersionRange =
