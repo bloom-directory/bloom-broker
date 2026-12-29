@@ -299,7 +299,6 @@ fn open_broker(root: &Path, socket_path: &Path) -> (Arc<BrokerRpcService>, Arc<B
     .unwrap();
     let authority = Arc::new(
         BrokerAuthority::open(
-            root.join("broker-authority.sqlite"),
             journal.clone(),
             BTreeMap::new(),
             Token::new("installer-key").unwrap(),
@@ -313,7 +312,6 @@ fn open_broker(root: &Path, socket_path: &Path) -> (Arc<BrokerRpcService>, Arc<B
         .unwrap(),
     );
     let ceremony = CeremonyBroker::open_with_manifest_signer(
-        root.join("ceremony.sqlite"),
         Arc::new(signer_client.clone()),
         Token::new("broker-app-1").unwrap(),
         SigningKey::from_bytes(&[7; 32]),
@@ -640,7 +638,6 @@ fn custody_request(
         expected_input_class: input_class,
         browser_output_recipient_key: None,
         petal_key_scope: None,
-        legacy_passkey_migration: None,
         wallet_seed_profile: None,
         derivation_requests: Vec::new(),
         account_terms: None,

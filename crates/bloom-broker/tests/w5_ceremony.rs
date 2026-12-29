@@ -43,7 +43,6 @@ async fn released_legacy_policy_migrates_through_the_real_signer_boundary() {
     let signer_acl = peer_acl(&signer_identity, effective_uid);
     let broker_acl = peer_acl(&broker_identity, effective_uid);
     let broker_journal_path = directory.path().join("broker-journal.sqlite");
-    let broker_authority_path = directory.path().join("broker-authority.sqlite");
     let journal = Arc::new(
         BrokerJournal::open(&broker_journal_path, Arc::new(ServiceTestAuditSigner)).unwrap(),
     );
@@ -101,7 +100,6 @@ async fn released_legacy_policy_migrates_through_the_real_signer_boundary() {
     .unwrap();
     let authority = Arc::new(
         BrokerAuthority::open(
-            &broker_authority_path,
             journal.clone(),
             BTreeMap::new(),
             Token::new("installer-key").unwrap(),
@@ -115,7 +113,6 @@ async fn released_legacy_policy_migrates_through_the_real_signer_boundary() {
         .unwrap(),
     );
     let ceremony = CeremonyBroker::open_with_manifest_signer(
-        directory.path().join("ceremony.sqlite"),
         Arc::new(signer_client.clone()),
         Token::new("broker-app-1").unwrap(),
         SigningKey::from_bytes(&[7; 32]),
@@ -347,7 +344,6 @@ async fn released_legacy_policy_migrates_through_the_real_signer_boundary() {
         committed.committed
     };
     let reopened = BrokerAuthority::open(
-        &broker_authority_path,
         journal.clone(),
         BTreeMap::new(),
         Token::new("installer-key").unwrap(),
@@ -662,11 +658,10 @@ use bloom_signer_api::{
     CeremonyCompleteRequest, CeremonyKind, CeremonyPhase, CeremonyPrepareRequest,
     CeremonyWebAuthnOptions, ControlRequest, ControlResponse, CustodyCompleteRequest,
     CustodyHpkeAad, CustodyOutputHpkeAad, CustodyPrepareRequest, CustodyResult,
-    CustodySignerContribution, LegacyPasskeyMigrationPublic, LocalPrfHpkeAad,
-    PolicyUpdateCeremonyCompleteRequest, PolicyUpdateCeremonyPrepareRequest,
-    RevocationControlService, SignerActivationReceipt, SignerCeremonyContribution,
-    SignerCeremonyStatus, SignerPreparedApproval, SignerPreparedCustody, WalletOperationRequest,
-    WebAuthnCeremonyProof,
+    CustodySignerContribution, LocalPrfHpkeAad, PolicyUpdateCeremonyCompleteRequest,
+    PolicyUpdateCeremonyPrepareRequest, RevocationControlService, SignerActivationReceipt,
+    SignerCeremonyContribution, SignerCeremonyStatus, SignerPreparedApproval,
+    SignerPreparedCustody, WalletOperationRequest, WebAuthnCeremonyProof,
 };
 use bloom_triad_local_transport::{EndpointQuota, JournalExchange, LocalIdentity, PeerAcl};
 use ed25519_dalek::{Signer as _, SigningKey, Verifier as _, VerifyingKey};
@@ -772,12 +767,7 @@ async fn failed_verifying_write_leaves_card_ceremony_retryable() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("journal.sqlite");
     let journal = Arc::new(BrokerJournal::open(&path, Arc::new(ServiceTestAuditSigner)).unwrap());
-    let broker = CeremonyBroker::open(
-        directory.path().join("ceremonies.sqlite"),
-        real_ceremony_signer(),
-        journal,
-    )
-    .unwrap();
+    let broker = CeremonyBroker::open(real_ceremony_signer(), journal).unwrap();
     let id = operation("b1");
     let prepared = broker
         .prepare_card(
@@ -1672,14 +1662,7 @@ async fn released_broker_never_reads_a_pending_card_session() {
     let journal =
         Arc::new(BrokerJournal::open(&journal_path, Arc::new(ServiceTestAuditSigner)).unwrap());
     let signer = real_ceremony_signer();
-    let open = || {
-        CeremonyBroker::open(
-            directory.path().join("ceremony.sqlite"),
-            signer.clone(),
-            journal.clone(),
-        )
-        .unwrap()
-    };
+    let open = || CeremonyBroker::open(signer.clone(), journal.clone()).unwrap();
     let broker = open();
     let (pending, cancelled) = (operation("96"), operation("97"));
     for id in [&cancelled, &pending] {
@@ -3758,21 +3741,6 @@ fn scoped_petal_key_browser_flow_never_collects_a_namespace_grant() {
 }
 
 #[test]
-fn legacy_passkey_browser_flow_uses_assertion_prf_and_hides_raw_key_input() {
-    let asset = concat!(
-        include_str!("../src/ceremony_assets/token-artwork.js"),
-        include_str!("../src/ceremony_assets/app.js")
-    );
-    assert!(asset.contains("legacy_passkey_v1_prf"));
-    assert!(asset.contains("const assertion = await getCredential(session, 0)"));
-    assert!(asset.contains("credential_prf: encodeUrl(credentialPrf)"));
-    assert!(asset.contains(
-        "importFields.hidden = !(session.ceremony_kind === \"wallet_import\" && !legacyPasskeyImport)"
-    ));
-    assert!(asset.contains("wallet_import\" && !legacyPasskeyImport"));
-}
-
-#[test]
 fn bip39_browser_import_uses_profile_to_control_serialization() {
     let asset = concat!(
         include_str!("../src/ceremony_assets/token-artwork.js"),
@@ -4859,12 +4827,7 @@ impl CeremonySigner for MockSigner {
         {
             release.recv().unwrap();
         }
-        let effective_wallet_id = request.wallet_id.clone().or_else(|| {
-            request
-                .legacy_passkey_migration
-                .as_ref()
-                .map(|migration| migration.wallet_name.clone())
-        });
+        let effective_wallet_id = request.wallet_id.clone();
         self.pending
             .lock()
             .insert(request.custody_operation_id.clone());
@@ -5069,7 +5032,6 @@ fn try_prepare(
             expected_input_class: Token::new("policy-document").unwrap(),
             browser_output_recipient_key: None,
             petal_key_scope: None,
-            legacy_passkey_migration: None,
             wallet_seed_profile: None,
             derivation_requests: Vec::new(),
         },
@@ -5106,7 +5068,6 @@ fn try_register(
             expected_input_class: Token::new("passkey-prf").unwrap(),
             browser_output_recipient_key: None,
             petal_key_scope: None,
-            legacy_passkey_migration: None,
             wallet_seed_profile: Some(bloom_signer_api::WalletSeedProfile::Bip39MulticurveV1),
             derivation_requests: Vec::new(),
         },
@@ -5334,7 +5295,6 @@ async fn card_and_policy_services_complete_over_authenticated_rpc() {
     let signer_acl = peer_acl(&signer_identity, effective_uid);
     let broker_acl = peer_acl(&broker_identity, effective_uid);
     let broker_journal_path = directory.path().join("broker-journal.sqlite");
-    let broker_authority_path = directory.path().join("broker-authority.sqlite");
     let journal = Arc::new(
         BrokerJournal::open(&broker_journal_path, Arc::new(ServiceTestAuditSigner)).unwrap(),
     );
@@ -5438,7 +5398,6 @@ async fn card_and_policy_services_complete_over_authenticated_rpc() {
     drop(card_broker);
     let authority = Arc::new(
         BrokerAuthority::open(
-            &broker_authority_path,
             journal.clone(),
             BTreeMap::new(),
             Token::new("installer-key").unwrap(),
@@ -5452,7 +5411,6 @@ async fn card_and_policy_services_complete_over_authenticated_rpc() {
         .unwrap(),
     );
     let ceremony = CeremonyBroker::open_with_manifest_signer(
-        directory.path().join("ceremony.sqlite"),
         Arc::new(signer_client.clone()),
         Token::new("broker-app-1").unwrap(),
         SigningKey::from_bytes(&[7; 32]),
@@ -5501,7 +5459,6 @@ async fn card_and_policy_services_complete_over_authenticated_rpc() {
             expected_input_class: Token::new("passkey-prf").unwrap(),
             browser_output_recipient_key: None,
             petal_key_scope: None,
-            legacy_passkey_migration: None,
             wallet_seed_profile: None,
             derivation_requests: Vec::new(),
             account_terms: None,
@@ -5612,12 +5569,8 @@ async fn card_and_policy_services_complete_over_authenticated_rpc() {
     );
     assert_eq!(adoption_observer.custody_attempts.load(Ordering::SeqCst), 1);
 
-    let restarted_ceremony = CeremonyBroker::open(
-        directory.path().join("ceremony.sqlite"),
-        Arc::new(signer_client.clone()),
-        journal.clone(),
-    )
-    .unwrap();
+    let restarted_ceremony =
+        CeremonyBroker::open(Arc::new(signer_client.clone()), journal.clone()).unwrap();
     restarted_ceremony
         .set_completion_observer(adoption_observer.clone(), now_ms)
         .unwrap();
@@ -5942,7 +5895,6 @@ async fn card_and_policy_services_complete_over_authenticated_rpc() {
             expected_input_class: Token::new("petal-key-scope-v1").unwrap(),
             browser_output_recipient_key: None,
             petal_key_scope: Some(scope.clone()),
-            legacy_passkey_migration: None,
             wallet_seed_profile: None,
             derivation_requests: Vec::new(),
             account_terms: None,
@@ -7109,7 +7061,6 @@ async fn card_and_policy_services_complete_over_authenticated_rpc() {
     );
     let restarted_authority = Arc::new(
         BrokerAuthority::open(
-            &broker_authority_path,
             restarted_journal.clone(),
             restarted_policy_keys,
             Token::new("installer-key").unwrap(),
@@ -7135,7 +7086,6 @@ async fn card_and_policy_services_complete_over_authenticated_rpc() {
             .unwrap(),
         ),
         CeremonyBroker::open_with_manifest_signer(
-            directory.path().join("scoped-restart-ceremony.sqlite"),
             Arc::new(restarted_signer_client.clone()),
             Token::new("broker-app-1").unwrap(),
             SigningKey::from_bytes(&[7; 32]),
@@ -7768,12 +7718,7 @@ async fn card_and_policy_services_complete_over_authenticated_rpc() {
             )
             .unwrap(),
         ),
-        CeremonyBroker::open(
-            directory.path().join("restarted-ceremony.sqlite"),
-            Arc::new(signer_client.clone()),
-            journal.clone(),
-        )
-        .unwrap(),
+        CeremonyBroker::open(Arc::new(signer_client.clone()), journal.clone()).unwrap(),
         signer_client,
         Token::new("broker-app-1").unwrap(),
         SigningKey::from_bytes(&[7; 32]),
@@ -7893,7 +7838,6 @@ fn stable_url_single_live_wallet_and_cancellation_backoff_hold() {
                 expected_input_class: Token::new("policy-document").unwrap(),
                 browser_output_recipient_key: None,
                 petal_key_scope: None,
-                legacy_passkey_migration: None,
                 wallet_seed_profile: None,
                 derivation_requests: Vec::new(),
             },
@@ -7913,7 +7857,6 @@ fn stable_url_single_live_wallet_and_cancellation_backoff_hold() {
                 expected_input_class: Token::new("policy-document").unwrap(),
                 browser_output_recipient_key: None,
                 petal_key_scope: None,
-                legacy_passkey_migration: None,
                 wallet_seed_profile: None,
                 derivation_requests: Vec::new(),
             },
@@ -7950,7 +7893,6 @@ fn stable_url_single_live_wallet_and_cancellation_backoff_hold() {
                     expected_input_class: Token::new("policy-document").unwrap(),
                     browser_output_recipient_key: None,
                     petal_key_scope: None,
-                    legacy_passkey_migration: None,
                     wallet_seed_profile: None,
                     derivation_requests: Vec::new(),
                 },
@@ -7959,77 +7901,6 @@ fn stable_url_single_live_wallet_and_cancellation_backoff_hold() {
             .unwrap_err()
             .code,
         ProtocolErrorCode::CeremonyRateLimited
-    );
-}
-
-#[tokio::test]
-async fn legacy_passkey_prepare_renders_only_digest_bound_public_migration_terms() {
-    let signer = Arc::new(MockSigner::new());
-    let broker = CeremonyBroker::new(signer);
-    let now_ms: u64 = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis()
-        .try_into()
-        .unwrap();
-    let operation_id = operation("81");
-    let migration = LegacyPasskeyMigrationPublic {
-        schema: Token::new("bloom.legacy_passkey_migration_receipt.v1").unwrap(),
-        wallet_name: Token::new("wallet").unwrap(),
-        address: "0x1111111111111111111111111111111111111111".into(),
-        public_key_fingerprint: digest("82"),
-        credential_id_fingerprint: digest("83"),
-        legacy_format_version: 1,
-        bundle_digest: digest("84"),
-        policy_mode: Token::new("restrictive_current_policy").unwrap(),
-    };
-    let exact_terms_digest = migration.terms_digest(&operation_id).unwrap();
-    let response = broker
-        .prepare_custody(
-            CustodyPrepareRequest {
-                surface: bloom_signer_api::legacy_local_surface(),
-                ceremony_kind: CeremonyKind::WalletImport,
-                custody_operation_id: operation_id,
-                wallet_id: None,
-                key_ref: None,
-                exact_terms_digest,
-                expected_input_class: Token::new("legacy_passkey_v1_prf").unwrap(),
-                browser_output_recipient_key: None,
-                petal_key_scope: None,
-                legacy_passkey_migration: Some(migration),
-                wallet_seed_profile: None,
-                derivation_requests: Vec::new(),
-            },
-            now_ms,
-        )
-        .unwrap();
-    let session = broker
-        .router()
-        .oneshot(
-            Request::builder()
-                .uri("/api/session")
-                .header(header::HOST, "localhost:18734")
-                .header("x-bloom-ceremony-token", url_token(&response.ceremony_url))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let projection: serde_json::Value =
-        serde_json::from_slice(&session.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!(
-        projection["review_manifest"]["schema"],
-        "bloom.legacy_passkey_migration_review.v1"
-    );
-    assert_eq!(projection["review_manifest"]["wallet_name"], "wallet");
-    assert_eq!(
-        projection["review_manifest"]["creates_current_wkek_custody"],
-        true
-    );
-    assert!(
-        projection["review_manifest"]
-            .get("raw_private_key")
-            .is_none()
     );
 }
 
@@ -8258,7 +8129,6 @@ async fn a_rolled_back_approval_ceremony_is_not_reported_cancelled() {
 #[tokio::test]
 async fn ceremonies_ending_in_the_same_millisecond_report_one_ending_across_reopen() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("ceremony.sqlite");
     let journal = Arc::new(
         BrokerJournal::open(
             directory.path().join("journal.sqlite"),
@@ -8268,7 +8138,6 @@ async fn ceremonies_ending_in_the_same_millisecond_report_one_ending_across_reop
     );
     let open = || {
         CeremonyBroker::open_with_manifest_signer(
-            &path,
             Arc::new(MockSigner::new()),
             Token::new("broker-review-key").unwrap(),
             SigningKey::from_bytes(&[36; 32]),
@@ -8691,7 +8560,6 @@ async fn petal_key_scope_is_the_exact_human_review_and_tampering_fails_closed() 
         expected_input_class: Token::new("petal-key-scope-v1").unwrap(),
         browser_output_recipient_key: None,
         petal_key_scope: Some(scope.clone()),
-        legacy_passkey_migration: None,
         wallet_seed_profile: None,
         derivation_requests: Vec::new(),
     };
@@ -8854,7 +8722,6 @@ async fn remote_fragment_is_single_use_and_cookie_is_ceremony_scoped() {
                 expected_input_class: Token::new("policy-document").unwrap(),
                 browser_output_recipient_key: None,
                 petal_key_scope: None,
-                legacy_passkey_migration: None,
                 wallet_seed_profile: None,
                 derivation_requests: Vec::new(),
             },
@@ -9493,7 +9360,6 @@ async fn browser_recovery_completion_hides_distinct_signer_failures() {
                     expected_input_class: Token::new("recovery-factor-v1").unwrap(),
                     browser_output_recipient_key: None,
                     petal_key_scope: None,
-                    legacy_passkey_migration: None,
                     wallet_seed_profile: None,
                     derivation_requests: Vec::new(),
                 },
@@ -10261,7 +10127,6 @@ fn ac18_forced_ceremony_audit_write_failure_rolls_back_session() {
     );
     let signer = Arc::new(MockSigner::new());
     let broker = CeremonyBroker::open_with_manifest_signer_audited(
-        directory.path().join("ceremonies.sqlite"),
         signer,
         Token::new("broker-review-key").unwrap(),
         SigningKey::from_bytes(&[7; 32]),
@@ -10280,7 +10145,6 @@ fn ac18_forced_ceremony_audit_write_failure_rolls_back_session() {
         expected_input_class: Token::new("policy-document").unwrap(),
         browser_output_recipient_key: None,
         petal_key_scope: None,
-        legacy_passkey_migration: None,
         wallet_seed_profile: None,
         derivation_requests: Vec::new(),
     };
@@ -10306,432 +10170,6 @@ fn ac18_forced_ceremony_audit_write_failure_rolls_back_session() {
         "a failed session+journal transaction must not publish cancellation in memory"
     );
     assert_eq!(journal.audit_entries().unwrap().len(), 1);
-}
-
-#[test]
-fn ac18_populated_ceremony_migration_is_atomic_idempotent_and_retains_source() {
-    let directory = tempfile::tempdir().unwrap();
-    let legacy_path = directory.path().join("legacy-ceremony.sqlite");
-    let legacy_journal =
-        Arc::new(BrokerJournal::open(&legacy_path, Arc::new(ServiceTestAuditSigner)).unwrap());
-    let operation_id = operation("39");
-    let legacy_broker = CeremonyBroker::open_with_manifest_signer_audited(
-        &legacy_path,
-        Arc::new(MockSigner::new()),
-        Token::new("broker-review-key").unwrap(),
-        SigningKey::from_bytes(&[7; 32]),
-        legacy_journal,
-        CeremonyLimits::default(),
-    )
-    .unwrap();
-    legacy_broker
-        .prepare_custody(
-            CustodyPrepareRequest {
-                surface: bloom_signer_api::legacy_local_surface(),
-                ceremony_kind: CeremonyKind::WalletDelete,
-                custody_operation_id: operation_id.clone(),
-                wallet_id: Some(Token::new("wallet-migrated").unwrap()),
-                key_ref: None,
-                exact_terms_digest: digest("39"),
-                expected_input_class: Token::new("policy-document").unwrap(),
-                browser_output_recipient_key: None,
-                petal_key_scope: None,
-                legacy_passkey_migration: None,
-                wallet_seed_profile: None,
-                derivation_requests: Vec::new(),
-            },
-            50_000,
-        )
-        .unwrap();
-    legacy_broker.cancel(&operation_id, 50_001).unwrap();
-    drop(legacy_broker);
-    let source = rusqlite::Connection::open(&legacy_path).unwrap();
-    let source_jcs: String = source
-        .query_row(
-            "SELECT session_jcs FROM ceremony_sessions WHERE operation_id=?1",
-            [operation_id.as_str()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    drop(source);
-
-    let failed_target_path = directory.path().join("failed-target-journal.sqlite");
-    let fail = Arc::new(AtomicBool::new(false));
-    let failed_journal = Arc::new(
-        BrokerJournal::open(
-            &failed_target_path,
-            Arc::new(SwitchableAuditSigner(fail.clone())),
-        )
-        .unwrap(),
-    );
-    fail.store(true, Ordering::SeqCst);
-    assert!(
-        CeremonyBroker::open(
-            &legacy_path,
-            Arc::new(MockSigner::new()),
-            failed_journal.clone(),
-        )
-        .is_err()
-    );
-    let failed_target = rusqlite::Connection::open(&failed_target_path).unwrap();
-    assert_eq!(
-        failed_target
-            .query_row("SELECT COUNT(*) FROM ceremony_sessions", [], |row| {
-                row.get::<_, i64>(0)
-            })
-            .unwrap(),
-        0
-    );
-    assert_eq!(
-        failed_target
-            .query_row("SELECT COUNT(*) FROM broker_store_migrations", [], |row| {
-                row.get::<_, i64>(0)
-            })
-            .unwrap(),
-        0
-    );
-    assert!(failed_journal.audit_entries().unwrap().is_empty());
-    let source = rusqlite::Connection::open(&legacy_path).unwrap();
-    assert_eq!(
-        source
-            .query_row(
-                "SELECT session_jcs FROM ceremony_sessions WHERE operation_id=?1",
-                [operation_id.as_str()],
-                |row| row.get::<_, String>(0),
-            )
-            .unwrap(),
-        source_jcs
-    );
-    drop(source);
-    drop(failed_target);
-    drop(failed_journal);
-
-    let target_path = directory.path().join("target-journal.sqlite");
-    let target_journal =
-        Arc::new(BrokerJournal::open(&target_path, Arc::new(ServiceTestAuditSigner)).unwrap());
-    let migrated = CeremonyBroker::open(
-        &legacy_path,
-        Arc::new(MockSigner::new()),
-        target_journal.clone(),
-    )
-    .unwrap();
-    assert_eq!(
-        migrated.status(&operation_id),
-        Some(CeremonyState::Cancelled)
-    );
-    assert_eq!(
-        target_journal
-            .audit_entries()
-            .unwrap()
-            .iter()
-            .filter(|entry| entry.event_type == "storage.ceremony_migrated")
-            .count(),
-        1
-    );
-    drop(migrated);
-    let reopened = CeremonyBroker::open(
-        &legacy_path,
-        Arc::new(MockSigner::new()),
-        target_journal.clone(),
-    )
-    .unwrap();
-    assert_eq!(
-        reopened.status(&operation_id),
-        Some(CeremonyState::Cancelled)
-    );
-    assert_eq!(
-        target_journal
-            .audit_entries()
-            .unwrap()
-            .iter()
-            .filter(|entry| entry.event_type == "storage.ceremony_migrated")
-            .count(),
-        1
-    );
-    let source = rusqlite::Connection::open(&legacy_path).unwrap();
-    assert_eq!(
-        source
-            .query_row(
-                "SELECT session_jcs FROM ceremony_sessions WHERE operation_id=?1",
-                [operation_id.as_str()],
-                |row| row.get::<_, String>(0),
-            )
-            .unwrap(),
-        source_jcs
-    );
-    drop(source);
-
-    let conflict_path = directory.path().join("conflict-ceremony.sqlite");
-    std::fs::copy(&legacy_path, &conflict_path).unwrap();
-    assert!(
-        CeremonyBroker::open(
-            &conflict_path,
-            Arc::new(MockSigner::new()),
-            target_journal.clone(),
-        )
-        .is_err()
-    );
-    let target = rusqlite::Connection::open(&target_path).unwrap();
-    let marker: i64 = target
-        .query_row(
-            "SELECT COUNT(*) FROM broker_store_migrations WHERE source_kind='ceremony' AND source_path=?1",
-            [conflict_path.to_string_lossy().as_ref()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(marker, 0);
-}
-
-fn open_ceremony_at(
-    legacy_path: &std::path::Path,
-    journal_path: &std::path::Path,
-) -> Result<CeremonyBroker, ProtocolError> {
-    let journal =
-        Arc::new(BrokerJournal::open(journal_path, Arc::new(ServiceTestAuditSigner)).unwrap());
-    CeremonyBroker::open(legacy_path, Arc::new(MockSigner::new()), journal)
-}
-
-/// Writes a legacy ceremony store holding one cancelled session and returns
-/// that session's operation.
-fn seed_legacy_ceremony_store(path: &std::path::Path) -> OperationId {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    // Older packages kept sessions in their own file. A broker whose journal
-    // is that file writes real sessions there; the file then also holds the
-    // journal's other tables, which the migration ignores.
-    let journal = Arc::new(BrokerJournal::open(path, Arc::new(ServiceTestAuditSigner)).unwrap());
-    let broker = CeremonyBroker::open_with_manifest_signer_audited(
-        path,
-        Arc::new(MockSigner::new()),
-        Token::new("broker-review-key").unwrap(),
-        SigningKey::from_bytes(&[7; 32]),
-        journal,
-        CeremonyLimits::default(),
-    )
-    .unwrap();
-    let operation_id = operation("3a");
-    broker
-        .prepare_custody(
-            CustodyPrepareRequest {
-                surface: bloom_signer_api::legacy_local_surface(),
-                ceremony_kind: CeremonyKind::WalletDelete,
-                custody_operation_id: operation_id.clone(),
-                wallet_id: Some(Token::new("wallet-legacy-store").unwrap()),
-                key_ref: None,
-                exact_terms_digest: digest("3a"),
-                expected_input_class: Token::new("policy-document").unwrap(),
-                browser_output_recipient_key: None,
-                petal_key_scope: None,
-                legacy_passkey_migration: None,
-                wallet_seed_profile: None,
-                derivation_requests: Vec::new(),
-            },
-            50_000,
-        )
-        .unwrap();
-    broker.cancel(&operation_id, 50_001).unwrap();
-    operation_id
-}
-
-/// Ceremony state lives in the journal; the legacy file is only a migration
-/// source. Creating it puts an empty store exactly where someone debugging
-/// ceremony state looks first.
-#[test]
-fn a_home_with_nothing_to_migrate_grows_no_legacy_ceremony_file() {
-    let directory = tempfile::tempdir().unwrap();
-    let legacy_path = directory.path().join("ceremonies.sqlite");
-
-    let broker = open_ceremony_at(&legacy_path, &directory.path().join("journal.sqlite"))
-        .expect("a fresh home opens");
-    drop(broker);
-
-    assert!(
-        !legacy_path.exists(),
-        "opening a fresh home must not create an empty legacy ceremony store"
-    );
-}
-
-/// Legacy ceremony files with nothing to migrate open, and are left exactly
-/// as they were, with no migration recorded. Every release before this one
-/// gave the file an empty `ceremony_sessions` table, so that is the shape most
-/// upgraded homes have; a file without the table, empty or not, has nothing
-/// to migrate either.
-#[test]
-fn a_legacy_ceremony_file_without_sessions_is_left_untouched() {
-    let directory = tempfile::tempdir().unwrap();
-    fn older_release(path: &std::path::Path) {
-        rusqlite::Connection::open(path)
-            .unwrap()
-            .execute_batch(
-                "CREATE TABLE ceremony_sessions (
-                    ceremony_id TEXT PRIMARY KEY,
-                    operation_id TEXT NOT NULL UNIQUE,
-                    session_jcs TEXT NOT NULL
-                );",
-            )
-            .unwrap();
-    }
-    fn other_tables(path: &std::path::Path) {
-        rusqlite::Connection::open(path)
-            .unwrap()
-            .execute_batch("CREATE TABLE policies(wallet_id TEXT PRIMARY KEY);")
-            .unwrap();
-    }
-    fn empty_file(path: &std::path::Path) {
-        std::fs::write(path, b"").unwrap();
-    }
-    let shapes = [
-        (
-            "an older release's empty table",
-            older_release as fn(&std::path::Path),
-        ),
-        ("a file with other tables only", other_tables),
-        ("an empty file", empty_file),
-    ];
-
-    for (index, (shape, write)) in shapes.into_iter().enumerate() {
-        let legacy_path = directory.path().join(format!("ceremonies-{index}.sqlite"));
-        write(&legacy_path);
-        let before = std::fs::read(&legacy_path).unwrap();
-        let journal = Arc::new(
-            BrokerJournal::open(
-                directory.path().join(format!("journal-{index}.sqlite")),
-                Arc::new(ServiceTestAuditSigner),
-            )
-            .unwrap(),
-        );
-
-        let broker =
-            CeremonyBroker::open(&legacy_path, Arc::new(MockSigner::new()), journal.clone())
-                .unwrap_or_else(|error| panic!("{shape} means nothing to migrate: {error}"));
-        drop(broker);
-
-        assert_eq!(
-            std::fs::read(&legacy_path).unwrap(),
-            before,
-            "{shape} must not be written to"
-        );
-        assert!(
-            !journal
-                .audit_entries()
-                .unwrap()
-                .iter()
-                .any(|entry| entry.event_type == "storage.ceremony_migrated"),
-            "{shape} must not record a migration"
-        );
-    }
-}
-
-/// A legacy store reached through a symlink whose target is missing is not
-/// "nothing to migrate": the entry is there, its sessions are not. The
-/// target's directory exists, as for a mounted volume whose file is gone, so
-/// an open that could create would succeed and leave an empty store there.
-#[test]
-fn a_dangling_legacy_ceremony_symlink_fails_startup_and_creates_nothing() {
-    let directory = tempfile::tempdir().unwrap();
-    let legacy_path = directory.path().join("ceremonies.sqlite");
-    let volume = directory.path().join("mounted-volume");
-    std::fs::create_dir(&volume).unwrap();
-    let target = volume.join("ceremonies.sqlite");
-    std::os::unix::fs::symlink(&target, &legacy_path).unwrap();
-
-    let error = open_ceremony_at(&legacy_path, &directory.path().join("journal.sqlite"))
-        .err()
-        .expect("a dangling legacy ceremony symlink must fail startup");
-    assert!(
-        error.to_string().contains("ceremonies.sqlite"),
-        "the error must name the legacy store: {error}"
-    );
-    assert!(
-        !target.exists(),
-        "a missing target must not be created by the open"
-    );
-}
-
-/// A missing directory in the configured path, or a path that cannot be
-/// inspected because a component is a file or a symlink loop, cannot be read
-/// as a home with nothing to migrate.
-#[test]
-fn an_unreachable_legacy_ceremony_path_fails_startup() {
-    let directory = tempfile::tempdir().unwrap();
-    let plain_file = directory.path().join("plain-file");
-    std::fs::write(&plain_file, b"not a directory").unwrap();
-    let looping = directory.path().join("loop");
-    std::os::unix::fs::symlink(&looping, &looping).unwrap();
-
-    for (index, (parent, expected)) in [
-        (
-            directory.path().join("no-such-dir"),
-            "cannot read the legacy ceremony store's directory",
-        ),
-        (plain_file, "cannot tell whether the legacy ceremony store"),
-        (looping, "cannot tell whether the legacy ceremony store"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let legacy_path = parent.join("ceremonies.sqlite");
-        let journal_path = directory.path().join(format!("journal-{index}.sqlite"));
-        let error = open_ceremony_at(&legacy_path, &journal_path)
-            .err()
-            .unwrap_or_else(|| panic!("{} must fail startup", legacy_path.display()));
-        assert!(error.to_string().contains(expected), "{error}");
-    }
-    assert!(!directory.path().join("no-such-dir").exists());
-}
-
-/// A directory the Broker may not search hides whether a store is there, so
-/// startup fails rather than reading the store as absent. Root can search any
-/// directory, so the case cannot be set up as root and is skipped there.
-#[test]
-fn a_legacy_ceremony_store_in_an_unsearchable_directory_fails_startup() {
-    use std::os::unix::fs::PermissionsExt as _;
-    if unsafe { libc::geteuid() } == 0 {
-        eprintln!("skipped: root can search a mode 000 directory");
-        return;
-    }
-    let directory = tempfile::tempdir().unwrap();
-    let locked = directory.path().join("locked");
-    std::fs::create_dir(&locked).unwrap();
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-
-    let result = open_ceremony_at(
-        &locked.join("ceremonies.sqlite"),
-        &directory.path().join("journal.sqlite"),
-    );
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
-
-    let error = result
-        .err()
-        .expect("a legacy store in an unsearchable directory must fail startup");
-    assert!(
-        error
-            .to_string()
-            .contains("cannot tell whether the legacy ceremony store"),
-        "{error}"
-    );
-}
-
-/// A populated legacy store behind a live symlink, in a directory whose name
-/// is URI syntax for the migration's `file:` attach or would be rewritten by a
-/// form-style encoder, still has its sessions carried over.
-#[test]
-fn a_legacy_ceremony_store_behind_a_symlink_at_an_unusual_path_is_migrated() {
-    let directory = tempfile::tempdir().unwrap();
-    let target = directory
-        .path()
-        .join("volume %41?#+é dir")
-        .join("ceremonies.sqlite");
-    let operation_id = seed_legacy_ceremony_store(&target);
-    let legacy_path = directory.path().join("ceremonies.sqlite");
-    std::os::unix::fs::symlink(&target, &legacy_path).unwrap();
-
-    let migrated = open_ceremony_at(&legacy_path, &directory.path().join("journal.sqlite"))
-        .expect("a legacy store behind a live symlink must open");
-    assert_eq!(
-        migrated.status(&operation_id),
-        Some(CeremonyState::Cancelled),
-        "the legacy session must be carried over"
-    );
 }
 
 #[test]
@@ -10775,7 +10213,6 @@ fn schema1_release_state_migrates_pending_and_preserves_completed_receipt() {
     let journal =
         Arc::new(BrokerJournal::open(&journal_path, Arc::new(ServiceTestAuditSigner)).unwrap());
     let authority = BrokerAuthority::open(
-        directory.path().join("authority.sqlite"),
         journal.clone(),
         BTreeMap::new(),
         Token::new("installer-key").unwrap(),
@@ -10796,12 +10233,7 @@ fn schema1_release_state_migrates_pending_and_preserves_completed_receipt() {
     let completed_operation = operation("e1");
     let signer = Arc::new(MockSigner::new());
     signer.pending.lock().insert(pending_operation.clone());
-    let migrated = CeremonyBroker::open(
-        directory.path().join("ceremony.sqlite"),
-        signer.clone(),
-        journal.clone(),
-    )
-    .unwrap();
+    let migrated = CeremonyBroker::open(signer.clone(), journal.clone()).unwrap();
     assert_eq!(signer.cancellations.load(Ordering::SeqCst), 1);
     assert_eq!(
         migrated.status(&pending_operation),
@@ -10838,12 +10270,7 @@ fn schema1_release_state_migrates_pending_and_preserves_completed_receipt() {
         .expect("schema-1 completed receipt digest must survive migration");
     drop(migrated);
 
-    let reopened = CeremonyBroker::open(
-        directory.path().join("ceremony.sqlite"),
-        Arc::new(MockSigner::new()),
-        journal,
-    )
-    .unwrap();
+    let reopened = CeremonyBroker::open(Arc::new(MockSigner::new()), journal).unwrap();
     assert_eq!(
         reopened
             .public_status(&completed_operation)
@@ -10918,17 +10345,12 @@ fn schema1_receipt_reconciliation_preserves_committed_and_awaiting_delivery() {
         (directory, journal_path, receipt_value, receipt)
     };
 
-    let (commit_directory, commit_path, receipt_value, receipt) = prepare("VERIFYING", None);
+    let (_commit_directory, commit_path, receipt_value, receipt) = prepare("VERIFYING", None);
     let journal =
         Arc::new(BrokerJournal::open(&commit_path, Arc::new(ServiceTestAuditSigner)).unwrap());
     let signer = Arc::new(MockSigner::new());
     *signer.completed_custody.lock() = Some((completed_operation.clone(), receipt));
-    let committed = CeremonyBroker::open(
-        commit_directory.path().join("ceremony.sqlite"),
-        signer.clone(),
-        journal,
-    )
-    .unwrap();
+    let committed = CeremonyBroker::open(signer.clone(), journal).unwrap();
     assert_eq!(signer.cancellations.load(Ordering::SeqCst), 0);
     assert_eq!(
         committed.status(&completed_operation),
@@ -10952,18 +10374,13 @@ fn schema1_receipt_reconciliation_preserves_committed_and_awaiting_delivery() {
     );
     drop(committed_store);
 
-    let (wallet_directory, wallet_path, wallet_receipt_value, wallet_receipt) =
+    let (_wallet_directory, wallet_path, wallet_receipt_value, wallet_receipt) =
         prepare("WALLET_COMMITTED", None);
     let wallet_journal =
         Arc::new(BrokerJournal::open(&wallet_path, Arc::new(ServiceTestAuditSigner)).unwrap());
     let wallet_signer = Arc::new(MockSigner::new());
     *wallet_signer.completed_custody.lock() = Some((completed_operation.clone(), wallet_receipt));
-    let wallet = CeremonyBroker::open(
-        wallet_directory.path().join("ceremony.sqlite"),
-        wallet_signer.clone(),
-        wallet_journal,
-    )
-    .unwrap();
+    let wallet = CeremonyBroker::open(wallet_signer.clone(), wallet_journal).unwrap();
     assert_eq!(wallet_signer.cancellations.load(Ordering::SeqCst), 0);
     assert_eq!(
         wallet.status(&completed_operation),
@@ -10982,19 +10399,14 @@ fn schema1_receipt_reconciliation_preserves_committed_and_awaiting_delivery() {
         wallet_receipt_value
     );
 
-    let (awaiting_directory, awaiting_path, awaiting_receipt_value, awaiting_receipt) =
+    let (_awaiting_directory, awaiting_path, awaiting_receipt_value, awaiting_receipt) =
         prepare("AWAITING_RECOVERY_ACK", Some(9_999_999_999_999));
     let awaiting_journal =
         Arc::new(BrokerJournal::open(&awaiting_path, Arc::new(ServiceTestAuditSigner)).unwrap());
     let awaiting_signer = Arc::new(MockSigner::new());
     *awaiting_signer.completed_custody.lock() =
         Some((completed_operation.clone(), awaiting_receipt));
-    let awaiting = CeremonyBroker::open(
-        awaiting_directory.path().join("ceremony.sqlite"),
-        awaiting_signer.clone(),
-        awaiting_journal,
-    )
-    .unwrap();
+    let awaiting = CeremonyBroker::open(awaiting_signer.clone(), awaiting_journal).unwrap();
     assert_eq!(awaiting_signer.cancellations.load(Ordering::SeqCst), 0);
     assert_eq!(
         awaiting.status(&completed_operation),
@@ -11026,11 +10438,9 @@ fn schema1_receipt_reconciliation_preserves_committed_and_awaiting_delivery() {
 fn ac18_ceremony_status_survives_latched_audit_tamper_while_new_sessions_fail() {
     let directory = tempfile::tempdir().unwrap();
     let journal_path = directory.path().join("journal.sqlite");
-    let ceremony_path = directory.path().join("ceremonies.sqlite");
     let journal =
         Arc::new(BrokerJournal::open(&journal_path, Arc::new(ServiceTestAuditSigner)).unwrap());
     let broker = CeremonyBroker::open_with_manifest_signer_audited(
-        &ceremony_path,
         Arc::new(MockSigner::new()),
         Token::new("broker-review-key").unwrap(),
         SigningKey::from_bytes(&[7; 32]),
@@ -11058,7 +10468,6 @@ fn ac18_ceremony_status_survives_latched_audit_tamper_while_new_sessions_fail() 
         Arc::new(BrokerJournal::open(&journal_path, Arc::new(ServiceTestAuditSigner)).unwrap());
     assert!(degraded_journal.audit_degraded());
     let restarted = CeremonyBroker::open_with_manifest_signer_audited(
-        &ceremony_path,
         Arc::new(MockSigner::new()),
         Token::new("broker-review-key").unwrap(),
         SigningKey::from_bytes(&[7; 32]),
@@ -11083,7 +10492,6 @@ fn ac18_ceremony_status_survives_latched_audit_tamper_while_new_sessions_fail() 
                     expected_input_class: Token::new("policy-document").unwrap(),
                     browser_output_recipient_key: None,
                     petal_key_scope: None,
-                    legacy_passkey_migration: None,
                     wallet_seed_profile: None,
                     derivation_requests: Vec::new(),
                 },
@@ -11099,7 +10507,7 @@ fn restart_expires_nonterminal_session_and_persists_only_token_hash() {
     let path = directory.path().join("ceremonies.sqlite");
     let signer = Arc::new(MockSigner::new());
     let journal = Arc::new(BrokerJournal::open(&path, Arc::new(ServiceTestAuditSigner)).unwrap());
-    let broker = CeremonyBroker::open(&path, signer.clone(), journal.clone()).unwrap();
+    let broker = CeremonyBroker::open(signer.clone(), journal.clone()).unwrap();
     let prepared = prepare(
         &broker,
         operation("31"),
@@ -11117,7 +10525,7 @@ fn restart_expires_nonterminal_session_and_persists_only_token_hash() {
         "launch token plaintext must not be durable"
     );
 
-    let restarted = CeremonyBroker::open(&path, signer.clone(), journal).unwrap();
+    let restarted = CeremonyBroker::open(signer.clone(), journal).unwrap();
     assert_eq!(signer.cancellations.load(Ordering::SeqCst), 1);
     assert_eq!(
         restarted.status(&operation("31")),
@@ -11135,7 +10543,6 @@ fn restart_expires_nonterminal_session_and_persists_only_token_hash() {
                 expected_input_class: Token::new("policy-document").unwrap(),
                 browser_output_recipient_key: None,
                 petal_key_scope: None,
-                legacy_passkey_migration: None,
                 wallet_seed_profile: None,
                 derivation_requests: Vec::new(),
             },
@@ -11157,7 +10564,7 @@ async fn rejected_proof_stays_verifying_until_a_retried_cancel_releases_the_sign
     let path = directory.path().join("ceremonies.sqlite");
     let signer = Arc::new(MockSigner::rejecting_proof(true));
     let journal = Arc::new(BrokerJournal::open(&path, Arc::new(ServiceTestAuditSigner)).unwrap());
-    let broker = CeremonyBroker::open(&path, signer.clone(), journal.clone()).unwrap();
+    let broker = CeremonyBroker::open(signer.clone(), journal.clone()).unwrap();
     let wallet = Token::new("wallet-stale-counter").unwrap();
     // The browser completion path stamps itself from the real clock, so the
     // session has to be staged against it to still be live when it posts.
@@ -11257,7 +10664,7 @@ async fn rejected_proof_stays_verifying_until_a_retried_cancel_releases_the_sign
     signer.restore_cancellation();
     drop(app);
     drop(broker);
-    let restarted = CeremonyBroker::open(&path, signer.clone(), journal).unwrap();
+    let restarted = CeremonyBroker::open(signer.clone(), journal).unwrap();
     assert_eq!(
         signer.cancellations.load(Ordering::SeqCst),
         3,
@@ -11534,7 +10941,6 @@ fn zero_effective_time_fails_closed_before_anonymous_creation_quota() {
                     expected_input_class: Token::new("passkey-prf").unwrap(),
                     browser_output_recipient_key: None,
                     petal_key_scope: None,
-                    legacy_passkey_migration: None,
                     wallet_seed_profile: Some(
                         bloom_signer_api::WalletSeedProfile::Bip39MulticurveV1,
                     ),
@@ -11558,7 +10964,6 @@ fn zero_effective_time_fails_closed_before_anonymous_creation_quota() {
                 expected_input_class: Token::new("passkey-prf").unwrap(),
                 browser_output_recipient_key: None,
                 petal_key_scope: None,
-                legacy_passkey_migration: None,
                 wallet_seed_profile: Some(bloom_signer_api::WalletSeedProfile::Bip39MulticurveV1),
                 derivation_requests: Vec::new(),
             },
@@ -11598,7 +11003,6 @@ fn cancellation_backoff_reports_remaining_cooldown_and_resets_after_expiry() {
                 expected_input_class: Token::new("policy-document").unwrap(),
                 browser_output_recipient_key: None,
                 petal_key_scope: None,
-                legacy_passkey_migration: None,
                 wallet_seed_profile: None,
                 derivation_requests: Vec::new(),
             },
@@ -11756,7 +11160,6 @@ fn requested_wallet_ids_still_count_as_new_registration_attempts() {
                     expected_input_class: Token::new("passkey-prf").unwrap(),
                     browser_output_recipient_key: None,
                     petal_key_scope: None,
-                    legacy_passkey_migration: None,
                     wallet_seed_profile: Some(
                         bloom_signer_api::WalletSeedProfile::Bip39MulticurveV1,
                     ),
@@ -11782,7 +11185,6 @@ fn requested_wallet_ids_still_count_as_new_registration_attempts() {
                     expected_input_class: Token::new("passkey-prf").unwrap(),
                     browser_output_recipient_key: None,
                     petal_key_scope: None,
-                    legacy_passkey_migration: None,
                     wallet_seed_profile: Some(
                         bloom_signer_api::WalletSeedProfile::Bip39MulticurveV1,
                     ),
@@ -11817,7 +11219,6 @@ async fn bip39_import_session_projects_the_authoritative_signer_profile() {
                 expected_input_class: Token::new("passkey-prf").unwrap(),
                 browser_output_recipient_key: None,
                 petal_key_scope: None,
-                legacy_passkey_migration: None,
                 wallet_seed_profile: Some(bloom_signer_api::WalletSeedProfile::Bip39MulticurveV1),
                 derivation_requests: Vec::new(),
             },
@@ -11881,7 +11282,6 @@ async fn browser_to_broker_to_signer_registration_keeps_prf_ciphertext_opaque() 
                 expected_input_class: Token::new("passkey-prf").unwrap(),
                 browser_output_recipient_key: None,
                 petal_key_scope: None,
-                legacy_passkey_migration: None,
                 wallet_seed_profile: Some(bloom_signer_api::WalletSeedProfile::Bip39MulticurveV1),
                 derivation_requests: Vec::new(),
             },
@@ -13290,7 +12690,6 @@ async fn two_differently_configured_brokers_isolate_ceremony_origin() {
                 expected_input_class: Token::new("passkey-prf").unwrap(),
                 browser_output_recipient_key: None,
                 petal_key_scope: None,
-                legacy_passkey_migration: None,
                 wallet_seed_profile: Some(bloom_signer_api::WalletSeedProfile::Bip39MulticurveV1),
                 derivation_requests: Vec::new(),
             },

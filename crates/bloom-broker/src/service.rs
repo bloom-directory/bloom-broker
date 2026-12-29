@@ -146,11 +146,10 @@ impl BrokerRpcService {
         // Every other custody kind is approved by one of the wallet's passkeys.
         let surface = match &request.wallet_id {
             Some(wallet_id)
-                if request.legacy_passkey_migration.is_none()
-                    && !matches!(
-                        request.ceremony_kind,
-                        WalletRegistration | WalletImport | WalletRecovery
-                    ) =>
+                if !matches!(
+                    request.ceremony_kind,
+                    WalletRegistration | WalletImport | WalletRecovery
+                ) =>
             {
                 self.ceremony
                     .select_wallet_surface(request.surface_selection, wallet_id)?
@@ -1270,7 +1269,6 @@ impl BrokerRpcService {
                     expected_input_class: Token::new("policy_update_credential_prf")?,
                     browser_output_recipient_key: None,
                     petal_key_scope: None,
-                    legacy_passkey_migration: None,
                     wallet_seed_profile: None,
                     derivation_requests: Vec::new(),
                 },
