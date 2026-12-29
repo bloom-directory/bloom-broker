@@ -3347,7 +3347,7 @@ async fn petal_claim_disallowed_destination_is_refused_before_opening_ceremony()
         Token::new("policy_update_credential_prf").unwrap(),
     );
     let receipt = complete_custody_assertion(
-        &mut stack,
+        &stack,
         &custody,
         &prepared_update.ceremony_url,
         &authenticator,
