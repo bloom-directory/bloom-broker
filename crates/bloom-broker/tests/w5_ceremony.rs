@@ -43,7 +43,6 @@ async fn released_legacy_policy_migrates_through_the_real_signer_boundary() {
     let signer_acl = peer_acl(&signer_identity, effective_uid);
     let broker_acl = peer_acl(&broker_identity, effective_uid);
     let broker_journal_path = directory.path().join("broker-journal.sqlite");
-    let broker_authority_path = directory.path().join("broker-authority.sqlite");
     let journal = Arc::new(
         BrokerJournal::open(&broker_journal_path, Arc::new(ServiceTestAuditSigner)).unwrap(),
     );
@@ -5259,7 +5258,6 @@ async fn card_and_policy_services_complete_over_authenticated_rpc() {
     let signer_acl = peer_acl(&signer_identity, effective_uid);
     let broker_acl = peer_acl(&broker_identity, effective_uid);
     let broker_journal_path = directory.path().join("broker-journal.sqlite");
-    let broker_authority_path = directory.path().join("broker-authority.sqlite");
     let journal = Arc::new(
         BrokerJournal::open(&broker_journal_path, Arc::new(ServiceTestAuditSigner)).unwrap(),
     );
@@ -8094,7 +8092,6 @@ async fn a_rolled_back_approval_ceremony_is_not_reported_cancelled() {
 #[tokio::test]
 async fn ceremonies_ending_in_the_same_millisecond_report_one_ending_across_reopen() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("ceremony.sqlite");
     let journal = Arc::new(
         BrokerJournal::open(
             directory.path().join("journal.sqlite"),
@@ -10311,7 +10308,7 @@ fn schema1_receipt_reconciliation_preserves_committed_and_awaiting_delivery() {
         (directory, journal_path, receipt_value, receipt)
     };
 
-    let (commit_directory, commit_path, receipt_value, receipt) = prepare("VERIFYING", None);
+    let (_commit_directory, commit_path, receipt_value, receipt) = prepare("VERIFYING", None);
     let journal =
         Arc::new(BrokerJournal::open(&commit_path, Arc::new(ServiceTestAuditSigner)).unwrap());
     let signer = Arc::new(MockSigner::new());
@@ -10340,7 +10337,7 @@ fn schema1_receipt_reconciliation_preserves_committed_and_awaiting_delivery() {
     );
     drop(committed_store);
 
-    let (wallet_directory, wallet_path, wallet_receipt_value, wallet_receipt) =
+    let (_wallet_directory, wallet_path, wallet_receipt_value, wallet_receipt) =
         prepare("WALLET_COMMITTED", None);
     let wallet_journal =
         Arc::new(BrokerJournal::open(&wallet_path, Arc::new(ServiceTestAuditSigner)).unwrap());
@@ -10365,7 +10362,7 @@ fn schema1_receipt_reconciliation_preserves_committed_and_awaiting_delivery() {
         wallet_receipt_value
     );
 
-    let (awaiting_directory, awaiting_path, awaiting_receipt_value, awaiting_receipt) =
+    let (_awaiting_directory, awaiting_path, awaiting_receipt_value, awaiting_receipt) =
         prepare("AWAITING_RECOVERY_ACK", Some(9_999_999_999_999));
     let awaiting_journal =
         Arc::new(BrokerJournal::open(&awaiting_path, Arc::new(ServiceTestAuditSigner)).unwrap());
