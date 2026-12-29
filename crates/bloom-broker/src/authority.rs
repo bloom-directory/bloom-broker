@@ -1694,6 +1694,43 @@ impl BrokerAuthority {
         self.prepare_approval_with_claim(terms, review_manifest_digest, None)
     }
 
+    pub fn validate_claim_destinations(
+        &self,
+        terms: &SealedApprovalTerms,
+        petal_use_claim: Option<&PetalUseClaim>,
+        system_use_claim: Option<&SystemUseClaim>,
+    ) -> Result<(), AuthorityError> {
+        let (subject, declared) = match (petal_use_claim, system_use_claim) {
+            (Some(claim), None) => ("claim", claim.declared_destinations.as_slice()),
+            (None, Some(claim)) => ("system claim", claim.declared_destinations.as_slice()),
+            (None, None) => return Ok(()),
+            (Some(_), Some(_)) => {
+                return Err(denied(
+                    "CLAIM_INVALID",
+                    "an approval cannot bind both Petal and system claims",
+                ));
+            }
+        };
+        if declared.is_empty() {
+            return Ok(());
+        }
+        let (snapshot, policy) = self.current_policy(&terms.wallet_id)?;
+        if terms.policy_version != snapshot.version || terms.policy_digest != snapshot.policy_digest
+        {
+            return Err(denied(
+                "POLICY_SNAPSHOT_MISMATCH",
+                "approval is not bound to Broker's verified current policy",
+            ));
+        }
+        if let Some(outside) = destination_outside_policy(&policy, declared) {
+            return Err(denied(
+                "DESTINATION_NOT_ALLOWED",
+                destination_policy_violation(subject, outside, &policy.allowed_destinations),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn prepare_approval_with_claim(
         &self,
         terms: &SealedApprovalTerms,
