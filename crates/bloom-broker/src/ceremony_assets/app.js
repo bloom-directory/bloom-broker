@@ -2185,6 +2185,238 @@ function addressQr(svg) {
   return el("div", {class: "wallet-qr"}, document.importNode(parsed, true));
 }
 function walletPageUrl(wallet) { return "/wallet/" + encodeURIComponent(wallet); }
+const FUND_EVM_CHAINS = {
+  1: {name: "Ethereum", native: "ETH", usdc: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"},
+  10: {name: "Optimism", native: "ETH", usdc: "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85"},
+  56: {name: "BNB Smart Chain", native: "BNB"},
+  100: {name: "Gnosis", native: "xDAI"},
+  137: {name: "Polygon", native: "POL", usdc: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"},
+  999: {name: "HyperEVM", native: "HYPE"},
+  8453: {name: "Base", native: "ETH", usdc: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"},
+  42161: {name: "Arbitrum", native: "ETH", usdc: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"},
+  43114: {name: "Avalanche", native: "AVAX"},
+  59144: {name: "Linea", native: "ETH"},
+};
+function parseDecimalUnits(raw, decimals) {
+  const text = String(raw || "").trim();
+  if (!/^\d+(?:\.\d+)?$/.test(text)) return null;
+  const [whole, frac = ""] = text.split(".");
+  if (frac.length > decimals) return null;
+  const units = BigInt(whole) * (10n ** BigInt(decimals)) + BigInt(frac.padEnd(decimals, "0") || "0");
+  return units > 0n ? units : null;
+}
+function encodeErc20Transfer(to, units) {
+  if (typeof to !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(to) || typeof units !== "bigint" || units <= 0n) {
+    throw new Error("Invalid ERC-20 transfer parameters.");
+  }
+  return "0xa9059cbb" + to.slice(2).toLowerCase().padStart(64, "0") + units.toString(16).padStart(64, "0");
+}
+function fallbackEvmWalletName(provider) {
+  if (provider.isRabby) return "Rabby";
+  if (provider.isMetaMask) return "MetaMask";
+  if (provider.isCoinbaseWallet) return "Coinbase Wallet";
+  if (provider.isPhantom) return "Phantom";
+  if (provider.isBraveWallet) return "Brave Wallet";
+  return "Browser wallet";
+}
+function detectEvmWallets(onChange) {
+  const wallets = [];
+  const seen = new Set();
+  const add = (name, provider, key) => {
+    if (!provider || typeof provider.request !== "function") return;
+    if (seen.has(provider) || (key && seen.has(key))) return;
+    seen.add(provider);
+    if (key) seen.add(key);
+    wallets.push({name: String(name || "Browser wallet").trim() || "Browser wallet", provider});
+    onChange([...wallets]);
+  };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("eip6963:announceProvider", event => {
+      const info = event?.detail?.info;
+      add(info?.name, event?.detail?.provider, info?.uuid || info?.rdns);
+    });
+    if (typeof Event === "function" && typeof window.dispatchEvent === "function") {
+      try { window.dispatchEvent(new Event("eip6963:requestProvider")); } catch (_) {}
+    }
+  }
+  if (!wallets.length && typeof window !== "undefined" && window.ethereum) {
+    add(fallbackEvmWalletName(window.ethereum), window.ethereum, "window.ethereum");
+  }
+  return wallets;
+}
+function detectBitcoinWallets() {
+  if (typeof window === "undefined") return [];
+  const wallets = [];
+  if (window.unisat && typeof window.unisat.sendBitcoin === "function") {
+    wallets.push({
+      name: "UniSat",
+      send: async (address, sats) => {
+        if (typeof window.unisat.requestAccounts === "function") await window.unisat.requestAccounts();
+        return window.unisat.sendBitcoin(address, sats);
+      },
+    });
+  }
+  if (window.okxwallet?.bitcoin && typeof window.okxwallet.bitcoin.sendBitcoin === "function") {
+    wallets.push({
+      name: "OKX Wallet",
+      send: async (address, sats) => {
+        if (typeof window.okxwallet.bitcoin.connect === "function") await window.okxwallet.bitcoin.connect();
+        return window.okxwallet.bitcoin.sendBitcoin(address, sats);
+      },
+    });
+  }
+  if (window.LeatherProvider && typeof window.LeatherProvider.request === "function") {
+    wallets.push({
+      name: "Leather",
+      send: async (address, sats) => {
+        const res = await window.LeatherProvider.request("sendTransfer", {recipients: [{address, amount: String(sats)}]});
+        return res?.result?.txid || res?.txid || "";
+      },
+    });
+  }
+  return wallets;
+}
+function walletFundError(error) {
+  if (error?.code === 4001) return "Cancelled in wallet.";
+  const msg = typeof error?.message === "string" ? error.message.trim() : "";
+  return msg ? msg.slice(0, 140) : "Could not send from browser wallet.";
+}
+function attachEvmFunding(actions, card, address) {
+  const trigger = el("button", {type: "button", class: "secondary wallet-fund-btn"}, "Fund now");
+  trigger.hidden = true;
+  const panel = el("div", {class: "wallet-fund-panel"});
+  panel.hidden = true;
+  const walletSelect = el("select", {class: "wallet-fund-select", "aria-label": "Wallet"});
+  const networkNote = el("span", {class: "wallet-fund-network"});
+  const amountInput = el("input", {type: "text", inputMode: "decimal", class: "wallet-fund-amount", placeholder: "0.01", "aria-label": "Amount"});
+  const assetSelect = el("select", {class: "wallet-fund-asset", "aria-label": "Asset"});
+  const sendBtn = el("button", {type: "button", class: "wallet-fund-send"}, "Send");
+  const status = el("p", {class: "wallet-fund-status", role: "status"});
+  panel.append(
+    el("div", {class: "wallet-fund-row"}, walletSelect, networkNote),
+    el("div", {class: "wallet-fund-row"}, amountInput, assetSelect, sendBtn),
+    status);
+  actions.append(trigger);
+  card.append(panel);
+
+  let wallets = [];
+  let activeChainId = null;
+  const currentWallet = () => wallets[Number(walletSelect.value) || 0] || wallets[0];
+  const syncAssets = () => {
+    const meta = FUND_EVM_CHAINS[activeChainId] || {name: activeChainId ? `Chain #${activeChainId}` : "Connected network", native: "ETH"};
+    networkNote.textContent = meta.name;
+    const prev = assetSelect.value;
+    assetSelect.replaceChildren(el("option", {value: "native"}, meta.native));
+    if (meta.usdc) assetSelect.append(el("option", {value: "usdc"}, "USDC"));
+    assetSelect.value = prev === "usdc" && meta.usdc ? "usdc" : "native";
+    amountInput.placeholder = assetSelect.value === "usdc" ? "25" : "0.01";
+  };
+  const refreshChain = async () => {
+    const wallet = currentWallet();
+    if (!wallet) return;
+    try {
+      const hex = await wallet.provider.request({method: "eth_chainId"});
+      const parsed = Number.parseInt(String(hex), 16);
+      activeChainId = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    } catch (_) { activeChainId = null; }
+    syncAssets();
+  };
+  const updateWallets = list => {
+    wallets = list;
+    trigger.hidden = !wallets.length;
+    if (!wallets.length) return;
+    trigger.textContent = wallets.length === 1 ? `Fund with ${wallets[0].name}` : "Fund from wallet";
+    walletSelect.hidden = wallets.length <= 1;
+    walletSelect.replaceChildren(...wallets.map((w, i) => el("option", {value: String(i)}, w.name)));
+    syncAssets();
+  };
+  walletSelect.onchange = () => { refreshChain(); };
+  assetSelect.onchange = () => { amountInput.placeholder = assetSelect.value === "usdc" ? "25" : "0.01"; };
+  trigger.onclick = () => {
+    panel.hidden = !panel.hidden;
+    status.textContent = "";
+    if (!panel.hidden) refreshChain();
+  };
+  sendBtn.onclick = async () => {
+    const wallet = currentWallet();
+    if (!wallet) return;
+    const isUsdc = assetSelect.value === "usdc";
+    const meta = FUND_EVM_CHAINS[activeChainId] || {native: "ETH"};
+    const units = parseDecimalUnits(amountInput.value, isUsdc ? 6 : 18);
+    if (!units) {
+      status.textContent = `Enter a valid ${isUsdc ? "USDC" : meta.native} amount.`;
+      return;
+    }
+    sendBtn.disabled = true;
+    status.textContent = `Confirm in ${wallet.name}…`;
+    try {
+      const accounts = await wallet.provider.request({method: "eth_requestAccounts"});
+      const from = Array.isArray(accounts) ? accounts[0] : null;
+      if (!from) throw new Error("No account returned by wallet.");
+      await refreshChain();
+      const latestMeta = FUND_EVM_CHAINS[activeChainId] || {native: "ETH"};
+      let tx;
+      if (isUsdc) {
+        if (!latestMeta.usdc) throw new Error("USDC is not configured for the wallet's current network.");
+        tx = {from, to: latestMeta.usdc, data: encodeErc20Transfer(address, units)};
+      } else {
+        tx = {from, to: address, value: "0x" + units.toString(16)};
+      }
+      const hash = await wallet.provider.request({method: "eth_sendTransaction", params: [tx]});
+      const shown = typeof hash === "string" && hash.length > 14 ? `${hash.slice(0, 10)}…${hash.slice(-6)}` : String(hash || "submitted");
+      status.textContent = `Sent: ${shown}`;
+    } catch (error) {
+      status.textContent = walletFundError(error);
+    } finally {
+      sendBtn.disabled = false;
+    }
+  };
+  detectEvmWallets(updateWallets);
+}
+function attachBitcoinFunding(actions, card, address) {
+  const wallets = detectBitcoinWallets();
+  if (wallets.length) {
+    const trigger = el("button", {type: "button", class: "secondary wallet-fund-btn"},
+      wallets.length === 1 ? `Fund with ${wallets[0].name}` : "Fund from wallet");
+    const panel = el("div", {class: "wallet-fund-panel"});
+    panel.hidden = true;
+    const walletSelect = el("select", {class: "wallet-fund-select", "aria-label": "Bitcoin wallet"},
+      ...wallets.map((w, i) => el("option", {value: String(i)}, w.name)));
+    walletSelect.hidden = wallets.length <= 1;
+    const amountInput = el("input", {type: "text", inputMode: "decimal", class: "wallet-fund-amount", placeholder: "0.001", "aria-label": "BTC amount"});
+    const sendBtn = el("button", {type: "button", class: "wallet-fund-send"}, "Send BTC");
+    const status = el("p", {class: "wallet-fund-status", role: "status"});
+    panel.append(
+      wallets.length > 1 ? el("div", {class: "wallet-fund-row"}, walletSelect) : null,
+      el("div", {class: "wallet-fund-row"}, amountInput, sendBtn),
+      status);
+    trigger.onclick = () => { panel.hidden = !panel.hidden; status.textContent = ""; };
+    sendBtn.onclick = async () => {
+      const wallet = wallets[Number(walletSelect.value) || 0] || wallets[0];
+      const sats = parseDecimalUnits(amountInput.value, 8);
+      if (!sats || sats < 546n || sats > BigInt(Number.MAX_SAFE_INTEGER)) {
+        status.textContent = "Enter a valid BTC amount (at least 0.00000546 BTC).";
+        return;
+      }
+      sendBtn.disabled = true;
+      status.textContent = `Confirm in ${wallet.name}…`;
+      try {
+        const txid = await wallet.send(address, Number(sats));
+        const shown = typeof txid === "string" && txid.length > 14 ? `${txid.slice(0, 10)}…${txid.slice(-6)}` : String(txid || "submitted");
+        status.textContent = `Sent: ${shown}`;
+      } catch (error) {
+        status.textContent = walletFundError(error);
+      } finally {
+        sendBtn.disabled = false;
+      }
+    };
+    actions.append(trigger);
+    card.append(panel);
+  }
+  if (typeof address === "string" && /^[a-zA-Z0-9]+$/.test(address)) {
+    actions.append(el("a", {class: "wallet-desktop-link", href: `bitcoin:${address}`}, "Open in desktop wallet"));
+  }
+}
 // `title` names a just-finished ceremony; the plain wallet page passes none.
 function createdWalletView(accounts, title = "Wallet created") {
   const created = Boolean(title);
@@ -2211,14 +2443,18 @@ function createdWalletView(accounts, title = "Wallet created") {
         catch (_) { copy.textContent = "Select the address to copy"; }
       };
       copy.className = "secondary wallet-copy";
-      addressGrid.append(el("section", {class: "wallet-address-card"},
+      const actions = el("div", {class: "wallet-card-actions"}, copy);
+      const card = el("section", {class: "wallet-address-card"},
         el("div", {class: "wallet-network"},
           el("span", {class: "wallet-network-icon", "aria-hidden": "true"}, reviewIcon(chain.chain_family === "evm" ? "ethereum" : chain.chain_family === "solana" ? "solana" : "unknown")),
           el("div", {}, el("h3", {}, chain.chain_family === "evm" ? "Ethereum & EVM" : label),
             el("p", {}, describeKey(account.key_ref).account.replace(/ \(m\/[^)]*\)$/, "") || "Initial account"))),
         el("p", {class: "wallet-address"}, el("code", {}, chain.address)),
         addressQr(chain.address_qr),
-        copy));
+        actions);
+      if (chain.chain_family === "evm") attachEvmFunding(actions, card, chain.address);
+      if (chain.chain_family === "bitcoin") attachBitcoinFunding(actions, card, chain.address);
+      addressGrid.append(card);
     }
   }
   if (!accounts.accounts?.length) parts.push(el("p", {class: "ceremony-warning"}, "Addresses could not be loaded. Your wallet was created; do not create it again."));
