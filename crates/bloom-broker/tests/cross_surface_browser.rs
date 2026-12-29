@@ -450,3 +450,178 @@ process.stdout.write(JSON.stringify({empty, other, listed: listed.allowCredentia
     );
     assert_eq!(output["listed"], 1);
 }
+
+#[test]
+fn wallet_receive_screen_supports_detected_evm_and_bitcoin_browser_funding() {
+    let output = run_browser(
+        r#"
+const assert = require("node:assert/strict");
+
+// 1. Unit checks for decimal parsing and ERC-20 transfer encoding.
+assert.equal(parseDecimalUnits("0.01", 18), 10000000000000000n);
+assert.equal(parseDecimalUnits("25.5", 6), 25500000n);
+assert.equal(parseDecimalUnits("0.001", 8), 100000n);
+assert.equal(parseDecimalUnits("0", 18), null);
+assert.equal(parseDecimalUnits("-1", 18), null);
+assert.equal(parseDecimalUnits("1.0000001", 6), null);
+assert.equal(parseDecimalUnits("abc", 18), null);
+
+const bloomEvm = "0x1111111111111111111111111111111111111111";
+const calldata = encodeErc20Transfer(bloomEvm, 25_000_000n);
+assert.equal(calldata.length, 2 + 8 + 64 + 64);
+assert.equal(
+  calldata,
+  "0xa9059cbb" +
+    "0000000000000000000000001111111111111111111111111111111111111111" +
+    "00000000000000000000000000000000000000000000000000000000017d7840"
+);
+assert.throws(() => encodeErc20Transfer("not-an-address", 1n));
+assert.throws(() => encodeErc20Transfer(bloomEvm, 0n));
+
+// 2. Minimal DOM harness to exercise attachEvmFunding and attachBitcoinFunding.
+function makeEl(tag) {
+  const node = {
+    tagName: tag.toUpperCase(),
+    className: "",
+    hidden: false,
+    disabled: false,
+    value: "",
+    textContent: "",
+    attrs: {},
+    children: [],
+    setAttribute(k, v) { this.attrs[k] = v; if (k === "class") this.className = v; },
+    append(...items) {
+      for (const item of items) if (item != null && item !== false) this.children.push(item);
+    },
+    replaceChildren(...items) { this.children = []; this.append(...items); },
+  };
+  return node;
+}
+globalThis.document = {
+  createElement: makeEl,
+  createTextNode: text => String(text),
+};
+function walk(node, out = []) {
+  if (!node || typeof node === "string") return out;
+  out.push(node);
+  for (const child of node.children || []) walk(child, out);
+  return out;
+}
+const findByClass = (root, cls) => walk(root).find(n => String(n.className).includes(cls));
+
+// 3. EVM: no wallet detected keeps trigger hidden; EIP-6963 announces Rabby without rendering icon.
+const listeners = new Map();
+globalThis.window = {
+  addEventListener(type, fn) {
+    if (!listeners.has(type)) listeners.set(type, []);
+    listeners.get(type).push(fn);
+  },
+  dispatchEvent(ev) {
+    for (const fn of listeners.get(ev.type) || []) fn(ev);
+  },
+};
+const evmActions = makeEl("div");
+const evmCard = makeEl("section");
+attachEvmFunding(evmActions, evmCard, bloomEvm);
+const evmTrigger = findByClass(evmActions, "wallet-fund-btn");
+assert.equal(evmTrigger.hidden, true);
+
+const sentTxs = [];
+let rejectNext = false;
+const rabbyProvider = {
+  async request({method, params}) {
+    if (method === "eth_chainId") return "0x2105"; // Base
+    if (method === "eth_requestAccounts") return ["0x2222222222222222222222222222222222222222"];
+    if (method === "eth_sendTransaction") {
+      if (rejectNext) { const e = new Error("User rejected"); e.code = 4001; throw e; }
+      sentTxs.push(params[0]);
+      return "0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890";
+    }
+    throw new Error("unexpected " + method);
+  },
+};
+window.dispatchEvent({
+  type: "eip6963:announceProvider",
+  detail: {info: {uuid: "rabby-1", name: "Rabby", icon: "data:image/svg+xml;base64,PHN2Zz4="}, provider: rabbyProvider},
+});
+assert.equal(evmTrigger.hidden, false);
+assert.equal(evmTrigger.textContent, "Fund with Rabby");
+// Never render untrusted data: icons under Broker CSP.
+assert.equal(walk(evmCard).some(n => n.tagName === "IMG"), false);
+assert.equal(walk(evmActions).some(n => n.tagName === "IMG"), false);
+
+// Open panel, send native ETH on Base, then send USDC on Base, then handle user rejection.
+evmTrigger.onclick();
+await new Promise(r => setTimeout(r, 0));
+const panel = findByClass(evmCard, "wallet-fund-panel");
+assert.equal(panel.hidden, false);
+const networkNote = findByClass(panel, "wallet-fund-network");
+assert.equal(networkNote.textContent, "Base");
+const amountInput = findByClass(panel, "wallet-fund-amount");
+const assetSelect = findByClass(panel, "wallet-fund-asset");
+const sendBtn = findByClass(panel, "wallet-fund-send");
+const status = findByClass(panel, "wallet-fund-status");
+
+amountInput.value = "0.01";
+assetSelect.value = "native";
+await sendBtn.onclick();
+assert.equal(sentTxs.length, 1);
+assert.deepEqual(sentTxs[0], {
+  from: "0x2222222222222222222222222222222222222222",
+  to: bloomEvm,
+  value: "0x2386f26fc10000",
+});
+assert.match(status.textContent, /^Sent: 0xabcdef12…567890$/);
+
+amountInput.value = "25";
+assetSelect.value = "usdc";
+await sendBtn.onclick();
+assert.equal(sentTxs.length, 2);
+assert.deepEqual(sentTxs[1], {
+  from: "0x2222222222222222222222222222222222222222",
+  to: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  data: calldata,
+});
+
+rejectNext = true;
+await sendBtn.onclick();
+assert.equal(status.textContent, "Cancelled in wallet.");
+assert.equal(sendBtn.disabled, false);
+
+// 4. Bitcoin: UniSat sends satoshis, rejects dust, and renders bitcoin: desktop link.
+const btcSends = [];
+globalThis.window = {
+  unisat: {
+    async requestAccounts() { return ["bc1qsender"]; },
+    async sendBitcoin(addr, sats) { btcSends.push({addr, sats}); return "11223344556677889900aabbccddeeff"; },
+  },
+};
+const btcActions = makeEl("div");
+const btcCard = makeEl("section");
+const bloomBtc = "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh";
+attachBitcoinFunding(btcActions, btcCard, bloomBtc);
+const btcTrigger = findByClass(btcActions, "wallet-fund-btn");
+const desktopLink = findByClass(btcActions, "wallet-desktop-link");
+assert.equal(btcTrigger.children.join(""), "Fund with UniSat");
+assert.equal(desktopLink.attrs.href, "bitcoin:" + bloomBtc);
+
+const btcPanel = findByClass(btcCard, "wallet-fund-panel");
+const btcAmount = findByClass(btcPanel, "wallet-fund-amount");
+const btcSend = findByClass(btcPanel, "wallet-fund-send");
+const btcStatus = findByClass(btcPanel, "wallet-fund-status");
+
+btcAmount.value = "0.00000100";
+await btcSend.onclick();
+assert.equal(btcSends.length, 0);
+assert.match(btcStatus.textContent, /at least 0\.00000546 BTC/);
+
+btcAmount.value = "0.001";
+await btcSend.onclick();
+assert.deepEqual(btcSends, [{addr: bloomBtc, sats: 100000}]);
+assert.match(btcStatus.textContent, /^Sent: 1122334455…ddeeff$/);
+
+process.stdout.write(JSON.stringify({ok: true}));
+"#,
+    );
+    assert_eq!(output, json!({"ok": true}));
+}

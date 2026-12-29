@@ -214,8 +214,8 @@ textarea{resize:vertical}
 /* One card per row, so a whole address fits on one line. */
 .wallet-address-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 /* QR on the left; name, address and copy stacked beside it. */
-.wallet-address-card{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-areas:"qr net" "qr addr" "qr copy";column-gap:24px;align-items:start;min-width:0;padding:22px;border:1px solid var(--ceremony-border);border-radius:16px;background:var(--ceremony-surface);box-shadow:0 3px 12px #15130f04}
-.wallet-address-card:not(:has(.wallet-qr)){grid-template-columns:minmax(0,1fr);grid-template-areas:"net" "addr" "copy"}
+.wallet-address-card{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-areas:"qr net" "qr addr" "qr copy" "fund fund";column-gap:24px;align-items:start;min-width:0;padding:22px;border:1px solid var(--ceremony-border);border-radius:16px;background:var(--ceremony-surface);box-shadow:0 3px 12px #15130f04}
+.wallet-address-card:not(:has(.wallet-qr)){grid-template-columns:minmax(0,1fr);grid-template-areas:"net" "addr" "copy" "fund"}
 .wallet-network{grid-area:net;display:flex;align-items:center;gap:12px}
 .wallet-network-icon{display:flex;align-items:center;justify-content:center;width:42px;height:42px;flex:none;border-radius:13px;background:var(--ceremony-bg)}
 .wallet-network-icon svg,.wallet-network-icon img{width:28px;height:28px}
@@ -227,7 +227,18 @@ textarea{resize:vertical}
 .wallet-qr svg{display:block;width:100%;height:auto}
 .wallet-backup-error{margin:0;max-width:24ch;font-size:13px;color:var(--ceremony-danger,#a3242f)}
 .wallet-backup-error:empty{display:none}
-button.wallet-copy{grid-area:copy;justify-self:start;width:auto;padding:0 20px;min-height:40px;border-radius:9px;font-size:13px;background:var(--ceremony-bg)}
+.wallet-card-actions{grid-area:copy;display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+button.wallet-copy,button.wallet-fund-btn{justify-self:start;width:auto;padding:0 20px;min-height:40px;border-radius:9px;font-size:13px;background:var(--ceremony-bg)}
+.wallet-desktop-link{font-size:13px;color:var(--ceremony-muted)}
+.wallet-fund-panel{grid-area:fund;margin-top:16px;padding-top:16px;border-top:1px solid var(--ceremony-border);display:flex;flex-direction:column;gap:10px}
+.wallet-fund-panel[hidden]{display:none}
+.wallet-fund-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.wallet-fund-network{font-size:12px;color:var(--ceremony-muted)}
+.wallet-fund-amount,.wallet-fund-select,.wallet-fund-asset{min-height:38px;padding:0 12px;border:1px solid var(--ceremony-border);border-radius:9px;background:var(--ceremony-bg);color:inherit;font:13px var(--ceremony-font-mono)}
+.wallet-fund-amount{width:130px}
+button.wallet-fund-send{width:auto;min-height:38px;padding:0 18px;border-radius:9px;font-size:13px}
+.wallet-fund-status{margin:0;font-size:12px;color:var(--ceremony-muted)}
+.wallet-fund-status:empty{display:none}
 .wallet-backup{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px 28px;padding:26px;border:1px solid #8a2a3a20;border-radius:16px;background:linear-gradient(120deg,#f8f0ed,var(--ceremony-surface))}
 .wallet-eyebrow{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--ceremony-accent)}
 .wallet-backup h2{margin:5px 0 8px;font-size:23px;font-weight:600;letter-spacing:-.025em}
@@ -243,9 +254,10 @@ button.wallet-copy{grid-area:copy;justify-self:start;width:auto;padding:0 20px;m
 @media(max-width:600px){
   .wallet-home{gap:24px}
   .wallet-address-grid{gap:12px}
-  .wallet-address-card{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"net qr" "addr addr" "copy copy";column-gap:12px;padding:18px}
+  .wallet-address-card{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"net qr" "addr addr" "copy copy" "fund fund";column-gap:12px;padding:18px}
   .wallet-qr{width:84px;padding:5px;border-radius:10px}
-  button.wallet-copy{justify-self:stretch}
+  .wallet-card-actions{flex-direction:column;align-items:stretch}
+  button.wallet-copy,button.wallet-fund-btn{justify-self:stretch}
   .wallet-address code{font-size:10.5px}
   .wallet-intro{align-items:flex-start;flex-direction:column;gap:8px}
   .wallet-backup{grid-template-columns:1fr;padding:22px;gap:18px}
