@@ -1006,7 +1006,7 @@ async fn card_checkout_private_delivery_replays_and_manual_has_no_release() {
             &auth,
             serde_json::json!({
                 "credential_prf":prf,"card":{"number":"4242424242424242",
-                "expiry_month":12,"expiry_year":2034,"name":"Synthetic Card"}
+                "expiry_month":12,"expiry_year":2034,"name":"Synthetic Card","cvc":"937"}
             }),
             1
         )
@@ -1030,19 +1030,13 @@ async fn card_checkout_private_delivery_replays_and_manual_has_no_release() {
             facts: CheckoutFacts {
                 origin: "https://merchant.example".into(),
                 payment_frame_origins: vec!["https://js.stripe.com".into()],
-                total_minor: 399,
-                currency: "USD".into(),
-                installments: 1,
-                recurring: false,
-                renewal_minor: None,
-                renewal_period: None,
-                renewal_starts_on: None,
             },
             recipient_key: key.public_key().clone(),
             agent_description: "Unverified description".into(),
             challenge_url: challenge.into(),
             order_preview: Some(Base64UrlBytes::from_bytes(b"<svg/>")),
             order_fields: vec![],
+            recent_attempt_warning: None,
         },
     )
     .await;
@@ -1058,13 +1052,6 @@ async fn card_checkout_private_delivery_replays_and_manual_has_no_release() {
             facts: CheckoutFacts {
                 origin: "https://merchant.example".into(),
                 payment_frame_origins: vec!["https://js.stripe.com".into()],
-                total_minor: 399,
-                currency: "USD".into(),
-                installments: 1,
-                recurring: false,
-                renewal_minor: None,
-                renewal_period: None,
-                renewal_starts_on: None,
             },
             recipient_key: key.public_key().clone(),
             agent_description: "Unverified description".into(),
@@ -1074,6 +1061,7 @@ async fn card_checkout_private_delivery_replays_and_manual_has_no_release() {
                 label: "Nombres *".into(),
                 value: "Synthetic Traveler".into(),
             }],
+            recent_attempt_warning: None,
         },
     )
     .await
@@ -1144,7 +1132,7 @@ async fn card_checkout_private_delivery_replays_and_manual_has_no_release() {
         &broker,
         &prepared,
         &auth,
-        serde_json::json!({"credential_prf":prf,"cvc":"937"}),
+        serde_json::json!({"credential_prf":prf}),
         2,
     )
     .await;
@@ -1274,7 +1262,7 @@ async fn card_result_never_reports_success_before_its_private_output() {
     );
     let prf = Base64UrlBytes::from_bytes(&auth.deterministic_prf());
     let input = serde_json::json!({"credential_prf":prf,"card":{"number":"4242424242424242",
-        "expiry_month":12,"expiry_year":2034,"name":"Synthetic Card"}});
+        "expiry_month":12,"expiry_year":2034,"name":"Synthetic Card","cvc":"937"}});
     assert_eq!(
         card_approve(&broker, &added, &auth, input, 1).await.0,
         StatusCode::OK
@@ -1297,19 +1285,13 @@ async fn card_result_never_reports_success_before_its_private_output() {
             facts: CheckoutFacts {
                 origin: "https://merchant.example".into(),
                 payment_frame_origins: vec!["https://js.stripe.com".into()],
-                total_minor: 399,
-                currency: "USD".into(),
-                installments: 1,
-                recurring: false,
-                renewal_minor: None,
-                renewal_period: None,
-                renewal_starts_on: None,
             },
             recipient_key: recipient.public_key().clone(),
             agent_description: "Unverified description".into(),
             challenge_url: "http://localhost:28740/private?token=test-capability".into(),
             order_preview: None,
             order_fields: Vec::new(),
+            recent_attempt_warning: None,
         },
     )
     .await
@@ -1327,7 +1309,7 @@ async fn card_result_never_reports_success_before_its_private_output() {
                 &broker,
                 &prepared,
                 &auth,
-                serde_json::json!({"credential_prf":prf,"cvc":"937"}),
+                serde_json::json!({"credential_prf":prf}),
                 2,
             )
             .await
@@ -1441,18 +1423,12 @@ async fn card_takeover_and_site_checkout_release_no_card() {
         facts: CheckoutFacts {
             origin: "https://merchant.example".into(),
             payment_frame_origins: vec![],
-            total_minor: 4990,
-            currency: "CHF".into(),
-            installments: 1,
-            recurring: false,
-            renewal_minor: None,
-            renewal_period: None,
-            renewal_starts_on: None,
         },
         agent_description: "Shop's saved card".into(),
         challenge_url: challenge.into(),
         order_preview: None,
         order_fields: vec![],
+        recent_attempt_warning: None,
     }];
     for (count, (id, request)) in (2..).zip(["b5"].into_iter().zip(requests)) {
         let prepared = match card_intake(&socket, request).await {
@@ -1478,6 +1454,116 @@ async fn card_takeover_and_site_checkout_release_no_card() {
         } if receipt.encrypted_browser_result.is_none())
         );
     }
+    service.abort();
+}
+
+#[tokio::test]
+async fn checkout_recent_attempt_warning_surfaces_in_review_and_drops_oversized() {
+    use bloom_broker::ceremony::{
+        CheckoutIntakeRequest, CheckoutIntakeResponse, bind_checkout_intake,
+        serve_checkout_listener,
+    };
+    use bloom_signer_api::{CardEffect, CheckoutFacts};
+    use std::os::unix::fs::PermissionsExt;
+    let broker = CeremonyBroker::new(real_ceremony_signer());
+    let card_id = Token::new("private-card").unwrap();
+    let added = broker
+        .prepare_card(
+            operation("c1"),
+            CardEffect::Add {
+                card_id: card_id.clone(),
+                label: "Test card".into(),
+            },
+            card_test_now(),
+        )
+        .unwrap();
+    let session = card_session_json(&broker, &added).await;
+    let auth = VirtualAuthenticator::generate_for_registration(
+        serde_json::from_value(session["webauthn_options"]["registration_user_handle"].clone())
+            .unwrap(),
+        "http://localhost:18734",
+    );
+    let prf = Base64UrlBytes::from_bytes(&auth.deterministic_prf());
+    let card = serde_json::json!({"credential_prf":prf,"card":{"number":"4242424242424242",
+        "expiry_month":12,"expiry_year":2034,"name":"Synthetic Card","cvc":"937"}});
+    assert_eq!(
+        card_approve(&broker, &added, &auth, card, 1).await.0,
+        StatusCode::OK
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("facts.sock");
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o710)).unwrap();
+    let listener = bind_checkout_intake(&socket).unwrap();
+    let uid = fs::metadata(dir.path()).unwrap().uid();
+    let service = tokio::spawn(serve_checkout_listener(broker.clone(), listener, uid));
+    let key = HpkeRecipient::generate();
+    let challenge = "http://localhost:28740/private?token=test-capability";
+    let warning = "Another checkout attempt on merchant.example ran 2 minutes ago.";
+
+    let prepared = match card_intake(
+        &socket,
+        CheckoutIntakeRequest::Prepare {
+            operation_id: operation("c2"),
+            card_id: card_id.clone(),
+            facts: CheckoutFacts {
+                origin: "https://merchant.example".into(),
+                payment_frame_origins: vec!["https://js.stripe.com".into()],
+            },
+            recipient_key: key.public_key().clone(),
+            agent_description: "Flight booking".into(),
+            challenge_url: challenge.into(),
+            order_preview: None,
+            order_fields: vec![],
+            recent_attempt_warning: Some(warning.into()),
+        },
+    )
+    .await
+    {
+        CheckoutIntakeResponse::Prepared(prepared) => prepared,
+        CheckoutIntakeResponse::Error { message } => panic!("prepare rejected: {message}"),
+        _ => panic!("prepare rejected"),
+    };
+    let session = card_session_json(&broker, &prepared).await;
+    assert_eq!(
+        session["review_manifest"]["recent_attempt_warning"],
+        warning
+    );
+    assert!(matches!(
+        card_intake(
+            &socket,
+            CheckoutIntakeRequest::Cancel {
+                operation_id: operation("c2"),
+            },
+        )
+        .await,
+        CheckoutIntakeResponse::Result { .. }
+    ));
+
+    let oversized = match card_intake(
+        &socket,
+        CheckoutIntakeRequest::Site {
+            operation_id: operation("c3"),
+            facts: CheckoutFacts {
+                origin: "https://merchant.example".into(),
+                payment_frame_origins: vec![],
+            },
+            agent_description: "Shop's saved card".into(),
+            challenge_url: challenge.into(),
+            order_preview: None,
+            order_fields: vec![],
+            recent_attempt_warning: Some("x".repeat(513)),
+        },
+    )
+    .await
+    {
+        CheckoutIntakeResponse::Prepared(prepared) => prepared,
+        CheckoutIntakeResponse::Error { message } => {
+            panic!("oversized warning rejected: {message}")
+        }
+        _ => panic!("oversized warning rejected"),
+    };
+    let session = card_session_json(&broker, &oversized).await;
+    assert!(session["review_manifest"]["recent_attempt_warning"].is_null());
     service.abort();
 }
 

@@ -272,6 +272,8 @@ pub enum CheckoutIntakeRequest {
         order_preview: Option<Base64UrlBytes>,
         #[serde(default)]
         order_fields: Vec<OrderField>,
+        #[serde(default)]
+        recent_attempt_warning: Option<String>,
     },
     /// Pay with the payment method saved in the buyer's merchant account.
     Site {
@@ -283,6 +285,8 @@ pub enum CheckoutIntakeRequest {
         order_preview: Option<Base64UrlBytes>,
         #[serde(default)]
         order_fields: Vec<OrderField>,
+        #[serde(default)]
+        recent_attempt_warning: Option<String>,
     },
     Result {
         operation_id: OperationId,
@@ -367,6 +371,16 @@ impl CeremonyBroker {
         effect: CardEffect,
         now_ms: u64,
     ) -> Result<CustodyPrepareResponse, ProtocolError> {
+        self.prepare_card_with_warning(operation_id, effect, None, now_ms)
+    }
+
+    fn prepare_card_with_warning(
+        &self,
+        operation_id: OperationId,
+        effect: CardEffect,
+        recent_attempt_warning: Option<String>,
+        now_ms: u64,
+    ) -> Result<CustodyPrepareResponse, ProtocolError> {
         self.expire_sessions(now_ms)?;
         let surface = self
             .select_surface(CeremonySurfaceSelection::Local)?
@@ -417,7 +431,7 @@ impl CeremonyBroker {
                 Some(id) => self.record_list()?.into_iter().find(|r| &r.record_id == id),
                 None => None,
             };
-            let review = serde_json::json!({"card_effect":request.effect, "card":card, "record":record, "host":host});
+            let review = serde_json::json!({"card_effect":request.effect, "card":card, "record":record, "host":host, "recent_attempt_warning":recent_attempt_warning});
             let origin = self.origin_for_surface(&prepared.contribution.surface)?;
             let contribution_digest = prepared
                 .contribution
@@ -507,6 +521,7 @@ impl CeremonyBroker {
                 challenge_url,
                 None,
                 Vec::new(),
+                None,
                 now_ms,
             ),
             CheckoutIntakeRequest::Prepare {
@@ -518,6 +533,7 @@ impl CeremonyBroker {
                 challenge_url,
                 order_preview,
                 order_fields,
+                recent_attempt_warning,
             } => {
                 let order_preview = order_preview_bytes(order_preview)?;
                 let order_fields = checked_order_fields(order_fields)?;
@@ -534,6 +550,7 @@ impl CeremonyBroker {
                     challenge_url,
                     order_preview,
                     order_fields,
+                    recent_attempt_warning,
                     now_ms,
                 )
             }
@@ -544,6 +561,7 @@ impl CeremonyBroker {
                 challenge_url,
                 order_preview,
                 order_fields,
+                recent_attempt_warning,
             } => {
                 let order_preview = order_preview_bytes(order_preview)?;
                 let order_fields = checked_order_fields(order_fields)?;
@@ -556,6 +574,7 @@ impl CeremonyBroker {
                     challenge_url,
                     order_preview,
                     order_fields,
+                    recent_attempt_warning,
                     now_ms,
                 )
             }
@@ -572,7 +591,10 @@ impl CeremonyBroker {
                     .and_then(|slot| slot.lock().take())
                     .filter(|(expires, _, _)| *expires > now_ms);
                 let (receipt, output_aad) = match output {
-                    Some((_, receipt, aad)) => (Some(Box::new(receipt)), Some(Box::new(aad))),
+                    Some((_, receipt, aad)) => {
+                        status.state = CardOperationState::Succeeded;
+                        (Some(Box::new(receipt)), Some(Box::new(aad)))
+                    }
                     None => (
                         status.receipt.take(),
                         status.output_aad.take().map(Box::new),
@@ -597,6 +619,7 @@ impl CeremonyBroker {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn prepare_checkout_channel(
         &self,
         operation_id: OperationId,
@@ -604,8 +627,11 @@ impl CeremonyBroker {
         challenge_url: String,
         order_preview: Option<Vec<u8>>,
         order_fields: Vec<OrderField>,
+        recent_attempt_warning: Option<String>,
         now_ms: u64,
     ) -> Result<CheckoutIntakeResponse, ProtocolError> {
+        let recent_attempt_warning =
+            recent_attempt_warning.filter(|w| !w.is_empty() && w.len() <= 512);
         let url = url::Url::parse(&challenge_url).map_err(|_| kind_mismatch())?;
         if challenge_url.len() > 256
             || url.scheme() != "http"
@@ -627,7 +653,12 @@ impl CeremonyBroker {
         {
             return Err(operation_conflict());
         }
-        let prepared = self.prepare_card(operation_id.clone(), effect, now_ms)?;
+        let prepared = self.prepare_card_with_warning(
+            operation_id.clone(),
+            effect,
+            recent_attempt_warning,
+            now_ms,
+        )?;
         let mut channels = self.inner.cards.channels.lock();
         channels.retain(|_, c| c.expires_at_ms > now_ms);
         channels.entry(operation_id).or_insert(Channel {
