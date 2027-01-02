@@ -2799,8 +2799,10 @@ async fn ceremony_status_answers_when_the_expiry_sweep_cannot_run() {
     .await
     .unwrap();
 
-    // An out-of-band write breaks the audit chain; the next clock read
-    // verifies it and latches the journal.
+    // An out-of-band write breaks the audit chain. On Linux the durable clock
+    // guard verifies the journal on the next clock read and latches it; on
+    // macOS `macos-managed-timed` reads the host wall clock without touching
+    // the journal, so `ceremony.status` does not latch `audit_degraded`.
     rusqlite::Connection::open(directory.path().join("broker-journal.sqlite"))
         .unwrap()
         .execute(
@@ -2816,6 +2818,7 @@ async fn ceremony_status_answers_when_the_expiry_sweep_cannot_run() {
     )
     .await
     .unwrap();
+    #[cfg(target_os = "linux")]
     assert!(stack.broker.journal_is_audit_degraded());
     let MachineBrokerResponse::CeremonyStatus(status) = status else {
         panic!("unexpected status response: {status:?}");
